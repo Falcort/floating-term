@@ -69,7 +69,7 @@ These are the checks that "every project check" refers to in the issue and PR te
 - The app adds no network access.
 - Never log the shell environment.
 - Dependencies are pinned to an exact released version, and `Package.resolved` is committed.
-- The `.app` gets ad hoc code signing only (`codesign --force --deep -s -`), with no Developer ID and no notarization.
+- The `.app` gets ad hoc code signing only (`codesign --force -s -`), with no Developer ID and no notarization.
 - Git tags are signed with the user's SSH signing key (from their global git config), and tag signing is never disabled.
 - Repository settings change only with the user's direct OK.
 - Fail closed: an error is never read as "fine" or "up to date".
