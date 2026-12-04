@@ -3,7 +3,6 @@ import Testing
 
 @testable import GlassTerm
 
-@MainActor
 struct TerminalPanelFrameTests {
   private func expectFrame(
     _ frame: NSRect, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat,

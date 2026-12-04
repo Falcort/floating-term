@@ -23,8 +23,9 @@ final class TerminalPanel: NSPanel {
   override func cancelOperation(_ sender: Any?) {}
 
   /// The panel frame for a screen's `visibleFrame`: the left `widthRatio` of it, full height,
-  /// inset by `margin` on every side.
-  static func frame(
+  /// inset by `margin` on every side. `nonisolated`: it is pure, so it must not inherit
+  /// `NSPanel`'s main-actor isolation.
+  nonisolated static func frame(
     in visibleFrame: NSRect,
     widthRatio: CGFloat = Config.panelWidthRatio,
     margin: CGFloat = Config.panelMargin
