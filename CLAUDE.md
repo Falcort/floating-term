@@ -27,12 +27,14 @@ These are the checks that "every project check" refers to in the issue and PR te
 
 - Format uses the swift-format bundled with the toolchain, with its default configuration.
 - These checks apply from GlassTerm Step 1, when `Package.swift` exists. Before that, a PR states "not verifiable" for them.
+- A check with no Swift file to work on is not a pass: `swift format lint` exits 0 on empty or missing paths. Until `Sources/` holds Swift files, the checks are "not verifiable".
 - UI behaviour is not covered by commands: the user verifies it visually, following the list in each plan's acceptance criteria.
 
 ## 3. Workflow
 
 - **Roles**: the planner writes the plan issues and never writes code; the dev implements; the reviewer checks the PR against the plan and never fixes anything. Only the user merges: no auto-merge, no admin bypass.
 - **Flow**: plan issue → branch `<type>/<n>-<slug>` from a freshly fetched `origin/develop` (type = feat | fix | refactor | chore | docs | ci) → PR to `develop` → reviewer verdict → the user merges.
+- **Branch type ↔ label**: the branch type maps to the issue's type label: `feat` ↔ `feature`, `fix` ↔ `bug` or `security`, `refactor` / `chore` / `docs` ↔ the same name, `ci` ↔ `chore`.
 - **Comments**: everyone shares one GitHub account, so every comment starts with its role: `[planner]`, `[dev]` or `[reviewer]`.
 - **Questions**: a dev question goes on the issue, as a `[dev]` comment with the `question` label; the planner answers with `[planner]` and removes the label. A problem with the plan found while implementing goes on the PR, with the `question` label.
 - **Pings**: GitHub does not wake the sessions. After each GitHub action, send the session concerned the link only.
@@ -53,7 +55,7 @@ These are the checks that "every project check" refers to in the issue and PR te
 - Never a Dock icon, a Cmd+Tab entry or a menu-bar icon. No `NSStatusItem`, even "to help".
 - A borderless `NSPanel` overrides `canBecomeKey` to return `true`, otherwise it never receives the keyboard.
 - An `LSUIElement` app has no main menu by default, so Cmd+C / Cmd+V do not work unless a main menu is created or the shortcuts are handled another way.
-- SwiftTerm: use `processDelegate` and never replace `delegate`, which `LocalProcessTerminalView` uses internally.
+- SwiftTerm: use `processDelegate` and never replace `terminalDelegate`, which `LocalProcessTerminalView` sets to itself (checked in v1.99.5; its doc comment still says `delegate`).
 - The app is **not** sandboxed: the shell must reach the whole file system.
 - Option is not Meta: `optionAsMetaKey = false`, so Option still types `|`, `{`, `}`, `[`, `]`, `~`, `\`.
 - The shell is never killed when the panel is hidden.
@@ -67,8 +69,8 @@ These are the checks that "every project check" refers to in the issue and PR te
 - The app adds no network access.
 - Never log the shell environment.
 - Dependencies are pinned to an exact released version, and `Package.resolved` is committed.
-- Ad hoc signing only.
-- Tags are signed, and signing is never disabled.
+- The `.app` gets ad hoc code signing only (`codesign --force --deep -s -`), with no Developer ID and no notarization.
+- Git tags are signed with the user's SSH signing key (from their global git config), and tag signing is never disabled.
 - Repository settings change only with the user's direct OK.
 - Fail closed: an error is never read as "fine" or "up to date".
 
