@@ -2,9 +2,10 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
-    // LSUIElement in Info.plist already keeps the bundled app out of the Dock from the first
-    // instant. This covers `swift run` and the bare binary, which have no Info.plist.
-    // Inside the bundle it is redundant but harmless.
+    // LSUIElement in Info.plist keeps the bundled app out of the Dock from the first instant.
+    // `swift run` and the bare binary have no Info.plist and start as `.prohibited`: no Dock
+    // icon, but no windows and no activation either. `.accessory` allows both, still without a
+    // Dock icon. Inside the bundle it is redundant but harmless.
     NSApp.setActivationPolicy(.accessory)
   }
 }
