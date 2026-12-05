@@ -36,6 +36,11 @@ enum Config {
   /// Path of the shell to start. `nil` means `$SHELL`, falling back to `/bin/zsh`.
   static let shellPath: String? = nil
 
+  /// `false` keeps cells that set their own background colour (htop's bars, `git diff`
+  /// highlights, a vim colour scheme) fully opaque, as Terminal.app does. `true` makes them as
+  /// translucent as the default background, as iTerm2 does.
+  static let translucentCellBackgrounds = false
+
   /// Value of `LANG` for the shell, used only when `LANG` is missing and the system locale
   /// has no region to build one from.
   static let fallbackLang = "en_US.UTF-8"
