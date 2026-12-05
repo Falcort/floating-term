@@ -3,7 +3,8 @@ import Carbon
 /// A global shortcut, registered with Carbon's `RegisterEventHotKey`: it needs no Accessibility
 /// permission, and it sees only its own key combination, never other keystrokes.
 ///
-/// The registration lives as long as this object, so the app keeps it for its whole lifetime.
+/// The registration lasts as long as this object: releasing it unregisters the shortcut and
+/// removes the handler. The app keeps it for its whole lifetime.
 @MainActor
 final class HotKey {
   /// Carbon refused the registration; `status` is its `OSStatus`.
@@ -32,8 +33,15 @@ final class HotKey {
     status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, target, 0, &hotKeyRef)
     guard status == noErr else {
       RemoveEventHandler(handlerRef)
+      handlerRef = nil
       throw Failure(status: status)
     }
+  }
+
+  /// Without this the handler would stay installed, holding a pointer to a freed object.
+  isolated deinit {
+    if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
+    if let handlerRef { RemoveEventHandler(handlerRef) }
   }
 
   fileprivate func fire() {

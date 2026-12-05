@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Never leave the user with a hidden panel that nothing can show.
       panel.show()
       panel.terminalHost.view.feed(
-        text: "Cmd+` couldn't be registered (OSStatus \(error.status)). "
+        text: "Cmd+` couldn't be registered (OSStatus \(error.status)).\r\n"
           + "Change Config.hotKeyKeyCode / hotKeyModifiers.\r\n")
     }
     panel.terminalHost.startShell()

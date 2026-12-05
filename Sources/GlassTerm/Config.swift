@@ -47,7 +47,8 @@ enum Config {
   static let hotKeyKeyCode = UInt32(kVK_ANSI_Grave)
 
   /// Modifiers of the global shortcut, as Carbon flags: `cmdKey`, `optionKey`, `controlKey`,
-  /// `shiftKey`, combined with `|`.
+  /// `shiftKey`. They import as `Int`, so combine them inside the conversion, for example
+  /// `UInt32(cmdKey | optionKey)`.
   static let hotKeyModifiers = UInt32(cmdKey)
 
   /// Value of `LANG` for the shell, used only when `LANG` is missing and the system locale
