@@ -30,7 +30,13 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
 
   /// The view holds its delegates weakly: this host (its `processDelegate`) and the clipboard
   /// guard are kept alive by whoever owns the host, and the guard by this property.
-  private let clipboardGuard: ClipboardReadGuard
+  let clipboardGuard: ClipboardReadGuard
+
+  /// The shell to start; `Config.shellPath` unless a test passes another one.
+  private let shellPath: String?
+
+  /// How many shells this host has started, the first one and every restart.
+  private(set) var shellStarts = 0
 
   /// A shell that exits sooner than this after it started counts as a failed start.
   private static let quickExitDelay: TimeInterval = 2
@@ -38,7 +44,8 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
   private var shellStartedAt = ProcessInfo.processInfo.systemUptime
   private var quickExits = 0
 
-  override init() {
+  init(shellPath: String? = Config.shellPath) {
+    self.shellPath = shellPath
     let terminalView = GlassTerminalView(frame: .zero)
     view = terminalView
     clipboardGuard = ClipboardReadGuard(view: terminalView)
@@ -59,9 +66,9 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
   /// Starts the user's shell as a login shell in their home directory.
   func startShell() {
     shellStartedAt = ProcessInfo.processInfo.systemUptime
+    shellStarts += 1
     let environment = ProcessInfo.processInfo.environment
-    let shell = ShellLaunch.resolveShellPath(
-      configured: Config.shellPath, environment: environment)
+    let shell = ShellLaunch.resolveShellPath(configured: shellPath, environment: environment)
     view.startProcess(
       executable: shell,
       args: [],
