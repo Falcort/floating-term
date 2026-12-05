@@ -22,4 +22,21 @@ enum Config {
 
   /// Optional tint of the glass, alpha included. `nil` means no tint.
   static let glassTint: NSColor? = nil
+
+  /// PostScript name of the terminal font. If it is not installed, the system monospaced font
+  /// is used instead.
+  static let fontName = "JetBrainsMono-Regular"
+
+  /// Size of the terminal font in points.
+  static let fontSize: CGFloat = 13
+
+  /// Inner margin in points between the glass edge and the terminal text.
+  static let terminalPadding: CGFloat = 10
+
+  /// Path of the shell to start. `nil` means `$SHELL`, falling back to `/bin/zsh`.
+  static let shellPath: String? = nil
+
+  /// Value of `LANG` for the shell, used only when `LANG` is missing and the system locale
+  /// has no region to build one from.
+  static let fallbackLang = "en_US.UTF-8"
 }
