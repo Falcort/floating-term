@@ -20,8 +20,8 @@ These are the checks that "every project check" refers to in the issue and PR te
 | Check | Command |
 |---|---|
 | Build | `swift build -c release` |
-| Format (lint) | `swift format lint --strict --recursive Package.swift Sources` |
-| Format (fix) | `swift format --in-place --recursive Package.swift Sources` |
+| Format (lint) | `swift format lint --strict --recursive Package.swift Sources Tests` |
+| Format (fix) | `swift format --in-place --recursive Package.swift Sources Tests` |
 | Tests | `swift test`, once a test target exists |
 | App bundle | `scripts/build-app.sh`: builds, signs ad hoc, installs into `~/Applications` |
 

@@ -1,0 +1,66 @@
+import AppKit
+
+/// The floating panel that holds the glass background.
+///
+/// It is a titled window with all its chrome hidden, so that macOS itself makes the window
+/// shape: the corners then match a native window, including the one next to a rounded display
+/// corner. A borderless window has no such shape.
+final class TerminalPanel: NSPanel {
+  init() {
+    // Exactly these two bits: AppKit then creates no close, minimise or zoom button, so there
+    // is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable` would create all
+    // three.
+    super.init(
+      contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered,
+      defer: false)
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
+    isMovable = false
+    // Both lines are needed: together they remove the titled window's own full-size
+    // `NSVisualEffectView` background, which would put a system blur under the glass.
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = true
+    // NSPanel hides itself when the app is not active, and this app never is.
+    hidesOnDeactivate = false
+    isReleasedWhenClosed = false
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    contentView = GlassContainer()
+  }
+
+  /// A borderless panel never becomes key (so never gets the keyboard) unless told so.
+  override var canBecomeKey: Bool { true }
+
+  /// Escape must reach the terminal (vim), never close the panel.
+  override func cancelOperation(_ sender: Any?) {}
+
+  /// The panel frame for a screen's `visibleFrame`: the left `widthRatio` of it, full height,
+  /// inset by `margin` on every side. `nonisolated`: it is pure, so it must not inherit
+  /// `NSPanel`'s main-actor isolation.
+  nonisolated static func frame(
+    in visibleFrame: NSRect,
+    widthRatio: CGFloat = Config.panelWidthRatio,
+    margin: CGFloat = Config.panelMargin
+  ) -> NSRect {
+    NSRect(
+      x: visibleFrame.minX + margin,
+      y: visibleFrame.minY + margin,
+      width: visibleFrame.width * widthRatio - 2 * margin,
+      height: visibleFrame.height - 2 * margin)
+  }
+
+  /// Moves the panel to the screen under the mouse (else the main screen, else the first one).
+  /// Returns `false`, and does nothing, when there is no screen at all.
+  func positionOnScreenUnderMouse() -> Bool {
+    let mouse = NSEvent.mouseLocation
+    let screen =
+      NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+    guard let screen else { return false }
+    setFrame(Self.frame(in: screen.visibleFrame), display: true)
+    // Set after the frame, not in `init`: with the level set while the frame is still empty,
+    // macOS 27.2 draws the bottom-left corner as a plain 16 pt one instead of the larger
+    // corner that follows the display's rounded corner (measured on the drawn window).
+    level = .floating
+    return true
+  }
+}
