@@ -31,6 +31,8 @@ final class TerminalPanel: NSPanel {
     let glass = GlassContainer()
     contentView = glass
     glass.host(terminalHost.view)
+    // A shell that exited and was replaced hides the panel; the next show brings a fresh prompt.
+    terminalHost.onShellRestarted = { [weak self] in self?.hide() }
     // A click inside the panel then gives the keyboard to the terminal.
     initialFirstResponder = terminalHost.view
     makeFirstResponder(terminalHost.view)
@@ -57,18 +59,87 @@ final class TerminalPanel: NSPanel {
       height: visibleFrame.height - 2 * margin)
   }
 
-  /// Moves the panel to the screen under the mouse (else the main screen, else the first one).
-  /// Returns `false`, and does nothing, when there is no screen at all.
-  func positionOnScreenUnderMouse() -> Bool {
-    let mouse = NSEvent.mouseLocation
-    let screen =
-      NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
-    guard let screen else { return false }
-    setFrame(Self.frame(in: screen.visibleFrame), display: true)
-    // Set after the frame, not in `init`: with the level set while the frame is still empty,
-    // macOS 27.2 draws the bottom-left corner as a plain 16 pt one instead of the larger
-    // corner that follows the display's rounded corner (measured on the drawn window).
+  /// Whether `new` is really another frame than `old`. AppKit rounds a window's frame to whole
+  /// device pixels (588.8 pt reads back as 589), so a difference under a point is no move.
+  nonisolated static func needsMove(from old: NSRect, to new: NSRect) -> Bool {
+    abs(old.minX - new.minX) > 1 || abs(old.minY - new.minY) > 1
+      || abs(old.width - new.width) > 1 || abs(old.height - new.height) > 1
+  }
+
+  /// Gives the panel `newFrame`, if that is a move. macOS computes the corners that follow the
+  /// display's rounded corners only at the `.normal` window level, so the level is lowered for
+  /// the `setFrame` and put back after it. Set at `.floating` (also in `init`, with an empty
+  /// frame), the bottom-left corner would be a plain 16 pt one.
+  func move(to newFrame: NSRect) {
+    guard Self.needsMove(from: frame, to: newFrame) else { return }
+    level = .normal
+    setFrame(newFrame, display: true)
     level = .floating
-    return true
+  }
+
+  /// The screen under the mouse, else the main screen, else the first one. `nil` when there is
+  /// no screen at all.
+  private func screenUnderMouse() -> NSScreen? {
+    let mouse = NSEvent.mouseLocation
+    return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+      ?? NSScreen.screens.first
+  }
+
+  /// A step of bringing the panel up.
+  enum Action: Equatable {
+    case position, startShell, orderFront
+  }
+
+  /// What to do to bring the panel up. With no screen: nothing, so that the shortcut can be
+  /// installed at launch anyway and the first show that finds a screen does the work. The shell
+  /// is started once, after the frame is set, so that it sees the right rows and columns.
+  nonisolated static func actions(hasScreen: Bool, shellStarted: Bool, showing: Bool) -> [Action] {
+    guard hasScreen else { return [] }
+    var actions: [Action] = [.position]
+    if !shellStarted { actions.append(.startShell) }
+    if showing { actions.append(.orderFront) }
+    return actions
+  }
+
+  /// Text written in the terminal just before the shell starts, once: it then shows with the
+  /// first panel, even when no screen was there at launch.
+  var startupMessage: String?
+
+  /// Brings the panel up on the screen under the mouse: positions it (hidden), starts the shell
+  /// if it is not running yet, and shows the panel when `showing` is true. It neither activates
+  /// the app nor becomes key: keyboard focus is a later step, so the user still clicks in the
+  /// panel to type. With no screen it does nothing and does not crash.
+  func prepare(showing: Bool) {
+    let screen = screenUnderMouse()
+    for action in Self.actions(
+      hasScreen: screen != nil, shellStarted: terminalHost.shellStarts > 0, showing: showing)
+    {
+      switch action {
+      case .position:
+        if let screen { move(to: Self.frame(in: screen.visibleFrame)) }
+        layoutIfNeeded()
+      case .startShell:
+        if let message = startupMessage {
+          terminalHost.view.feed(text: message)
+          startupMessage = nil
+        }
+        terminalHost.startShell()
+      case .orderFront:
+        orderFrontRegardless()
+      }
+    }
+  }
+
+  func show() {
+    prepare(showing: true)
+  }
+
+  /// Hides the panel. The shell keeps running: it is never terminated by hiding.
+  func hide() {
+    orderOut(nil)
+  }
+
+  func toggle() {
+    if isVisible { hide() } else { show() }
   }
 }

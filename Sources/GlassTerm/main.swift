@@ -2,6 +2,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private var panel: TerminalPanel?
+  private var hotKey: HotKey?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     // LSUIElement in Info.plist keeps the bundled app out of the Dock from the first instant.
@@ -12,13 +13,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let panel = TerminalPanel()
     self.panel = panel
-    if panel.positionOnScreenUnderMouse() {
-      // Not key and the app is not activated: focus and activation come in a later step.
-      panel.orderFrontRegardless()
-      // The shell starts once the terminal has its final size, so it sees the right rows and columns.
-      panel.layoutIfNeeded()
-      panel.terminalHost.startShell()
+
+    // The shortcut is installed whether or not there is a screen at launch.
+    var shortcutFailed = false
+    do {
+      hotKey = try HotKey(keyCode: Config.hotKeyKeyCode, modifiers: Config.hotKeyModifiers) {
+        [weak panel] in panel?.toggle()
+      }
+    } catch {
+      shortcutFailed = true
+      // The message shows with the first panel. Without a screen at launch, nothing can show it
+      // before Step 6 handles screen changes: nothing more can be done until then.
+      panel.startupMessage =
+        "Cmd+` couldn't be registered (OSStatus \(error.status)).\r\n"
+        + "Change Config.hotKeyKeyCode / hotKeyModifiers.\r\n"
     }
+
+    // With a screen, the panel gets its frame, still hidden, and the shell starts with the final
+    // size. Without one, both wait for the first show that finds a screen. A failed registration
+    // shows the panel at launch: never leave the user with a hidden panel that nothing can show.
+    panel.prepare(showing: shortcutFailed)
   }
 }
 
