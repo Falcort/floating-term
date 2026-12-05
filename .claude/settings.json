@@ -1,0 +1,6 @@
+{
+  "extraKnownMarketplaces": {
+    "tsouquet": { "source": { "source": "github", "repo": "Falcort/tsouquet_claude", "ref": "0.1.0" } }
+  },
+  "enabledPlugins": { "tsouquet-workflow@tsouquet": true }
+}
