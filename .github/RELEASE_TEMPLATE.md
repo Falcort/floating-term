@@ -19,6 +19,8 @@ PROJECT SLOTS
 - The blocks between `<!-- slot:NAME -->` and `<!-- /slot:NAME -->` belong to this project: it writes its own guidance
   there. Everything outside them is shared and stays identical in every project (checked by the drift check of the
   tsouquet-workflow plugin's github-kit skill). Never edit outside a slot; propose the change to tsouquet_claude.
+- Guidance inside a slot stays in an HTML comment. Only the placeholders a release keeps are visible text, so nothing
+  of the guidance ever prints in a release.
 
 RULES
 - Every section stays, in this order. A section with nothing to report reads `_None._` (`_Nothing to do._` for the
@@ -26,6 +28,9 @@ RULES
 - Optional sections, kept only when they have content: 🔒 Security, ⚡ Performance, 🐛 Fixed. Otherwise those items
   go under ♻️ What changed with their emoji.
 - A security item in ♻️ links its advisory; the 🚨 table lists every advisory of the version.
+- The meta table (Tag | Date | Type | Compare) and its Type emojis are parsed by consumers' tooling: keep them exactly
+  as they are; changing them is a breaking change. The status saying an advisory is fixed by this release belongs
+  only in the 🚨 table, never in guidance or comments.
 - Never put secrets, tokens, internal URLs or personal e-mail addresses in a release.
 -->
 <!-- slot:project -->
@@ -159,8 +164,10 @@ _None._
 
 ## ✅ Release checks
 
-- 🏷️ Tag `x.y.z` → `<short sha>`, signed (GitHub: Verified).
-- 🛡️ Tag check CI: [passed](<link to the tag-check run>) <!-- no tag-check workflow, or tags on a commit without it: "not run" and why -->
+- 🏷️ Tag `x.y.z` → `<full commit sha>`, signed (GitHub: Verified).
 - 🔀 Release PR #<n>, merged into `master` with a merge commit.
-- 🟢 CI green on the release PR. <!-- no CI yet: "no CI" -->
-- 📓 Full history: [CHANGELOG.md](https://github.com/Falcort/<REPO>/blob/master/CHANGELOG.md) <!-- delete if the project has no CHANGELOG -->
+<!-- slot:release-checks -->
+- 🛡️ Tag check CI: not run: floating-term has no tag-check workflow yet. <!-- no tag-check workflow, or tags on a commit without it: "not run" and why -->
+- 🟢 CI: no CI, the project's checks (CLAUDE.md §2) were run locally. <!-- no CI yet: "no CI", and how the project's checks were run instead -->
+<!-- no CHANGELOG in floating-term: the "Full history" line is left out -->
+<!-- /slot:release-checks -->

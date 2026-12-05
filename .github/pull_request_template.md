@@ -36,5 +36,11 @@ None. / What differs and why, with a link to the comment where the planner agree
 - [ ] New or changed behaviour is covered by tests
 - How it was tested: …
 
+## Visual QA
+UI changes only: a screenshot of every changed screen, state and size, each opened zoomed (alignment, overlap, clipping, contrast). Otherwise: "Not a UI change."
+
+## User checks
+What only the user can verify (real input devices, sign-in, their own devices), or "None."
+
 ## Security
 What was checked, or "nothing relevant".
