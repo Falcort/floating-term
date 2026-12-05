@@ -77,22 +77,61 @@ final class TerminalPanel: NSPanel {
     level = .floating
   }
 
-  /// Moves the panel to the screen under the mouse (else the main screen, else the first one).
-  /// Returns `false`, and does nothing, when there is no screen at all.
-  func positionOnScreenUnderMouse() -> Bool {
+  /// The screen under the mouse, else the main screen, else the first one. `nil` when there is
+  /// no screen at all.
+  private func screenUnderMouse() -> NSScreen? {
     let mouse = NSEvent.mouseLocation
-    let screen =
-      NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
-    guard let screen else { return false }
-    move(to: Self.frame(in: screen.visibleFrame))
-    return true
+    return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+      ?? NSScreen.screens.first
   }
 
-  /// Shows the panel on the screen under the mouse. It neither activates the app nor becomes
-  /// key: keyboard focus is a later step, so the user still clicks in the panel to type.
+  /// A step of bringing the panel up.
+  enum Action: Equatable {
+    case position, startShell, orderFront
+  }
+
+  /// What to do to bring the panel up. With no screen: nothing, so that the shortcut can be
+  /// installed at launch anyway and the first show that finds a screen does the work. The shell
+  /// is started once, after the frame is set, so that it sees the right rows and columns.
+  nonisolated static func actions(hasScreen: Bool, shellStarted: Bool, showing: Bool) -> [Action] {
+    guard hasScreen else { return [] }
+    var actions: [Action] = [.position]
+    if !shellStarted { actions.append(.startShell) }
+    if showing { actions.append(.orderFront) }
+    return actions
+  }
+
+  /// Text written in the terminal just before the shell starts, once: it then shows with the
+  /// first panel, even when no screen was there at launch.
+  var startupMessage: String?
+
+  /// Brings the panel up on the screen under the mouse: positions it (hidden), starts the shell
+  /// if it is not running yet, and shows the panel when `showing` is true. It neither activates
+  /// the app nor becomes key: keyboard focus is a later step, so the user still clicks in the
+  /// panel to type. With no screen it does nothing and does not crash.
+  func prepare(showing: Bool) {
+    let screen = screenUnderMouse()
+    for action in Self.actions(
+      hasScreen: screen != nil, shellStarted: terminalHost.shellStarts > 0, showing: showing)
+    {
+      switch action {
+      case .position:
+        if let screen { move(to: Self.frame(in: screen.visibleFrame)) }
+        layoutIfNeeded()
+      case .startShell:
+        if let message = startupMessage {
+          terminalHost.view.feed(text: message)
+          startupMessage = nil
+        }
+        terminalHost.startShell()
+      case .orderFront:
+        orderFrontRegardless()
+      }
+    }
+  }
+
   func show() {
-    guard positionOnScreenUnderMouse() else { return }
-    orderFrontRegardless()
+    prepare(showing: true)
   }
 
   /// Hides the panel. The shell keeps running: it is never terminated by hiding.
