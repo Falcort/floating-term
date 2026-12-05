@@ -1,14 +1,24 @@
 import AppKit
 
-/// The borderless floating panel that holds the glass background.
+/// The floating panel that holds the glass background.
+///
+/// It is a titled window with all its chrome hidden, so that macOS itself makes the window
+/// shape: the corners then match a native window, including the one next to a rounded display
+/// corner. A borderless window has no such shape.
 final class TerminalPanel: NSPanel {
   init() {
     super.init(
-      contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+      contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered,
+      defer: false)
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      standardWindowButton(button)?.isHidden = true
+    }
+    isMovable = false
     isOpaque = false
     backgroundColor = .clear
     hasShadow = true
-    level = .floating
     // NSPanel hides itself when the app is not active, and this app never is.
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
@@ -45,6 +55,10 @@ final class TerminalPanel: NSPanel {
       NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
     guard let screen else { return false }
     setFrame(Self.frame(in: screen.visibleFrame), display: true)
+    // Set after the frame, not in `init`: with the level set while the frame is still empty,
+    // macOS 27.2 draws the bottom-left corner as a plain 16 pt one instead of the larger
+    // corner that follows the display's rounded corner (measured on the drawn window).
+    level = .floating
     return true
   }
 }
