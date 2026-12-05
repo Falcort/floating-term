@@ -26,7 +26,11 @@ final class GlassTerminalView: LocalProcessTerminalView {
 /// Owns the terminal view and the shell running in it, and starts a new shell when it exits.
 @MainActor
 final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
-  let view = GlassTerminalView(frame: .zero)
+  let view: GlassTerminalView
+
+  /// The view holds its delegates weakly: this host (its `processDelegate`) and the clipboard
+  /// guard are kept alive by whoever owns the host, and the guard by this property.
+  private let clipboardGuard: ClipboardReadGuard
 
   /// A shell that exits sooner than this after it started counts as a failed start.
   private static let quickExitDelay: TimeInterval = 2
@@ -35,9 +39,15 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
   private var quickExits = 0
 
   override init() {
+    let terminalView = GlassTerminalView(frame: .zero)
+    view = terminalView
+    clipboardGuard = ClipboardReadGuard(view: terminalView)
     super.init()
-    // `processDelegate`, never `terminalDelegate`: the view uses that one itself.
     view.processDelegate = self
+    // The view sets `terminalDelegate` to itself in its init. The guard replaces it, after that,
+    // only to deny OSC 52 clipboard reads; it forwards every other requirement to the view.
+    view.terminalDelegate = clipboardGuard
+    view.translucentCellBackgrounds = Config.translucentCellBackgrounds
     // Option must type characters on non-US layouts, so it is not Meta.
     view.optionAsMetaKey = false
     view.font =

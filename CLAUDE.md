@@ -44,7 +44,7 @@ These are the checks that "every project check" refers to in the issue and PR te
 - Never a Dock icon, a Cmd+Tab entry or a menu-bar icon. No `NSStatusItem`, even "to help".
 - A borderless `NSPanel` overrides `canBecomeKey` to return `true`, otherwise it never receives the keyboard.
 - An `LSUIElement` app has no main menu by default, so Cmd+C / Cmd+V do not work unless a main menu is created or the shortcuts are handled another way.
-- SwiftTerm: use `processDelegate` and never replace `terminalDelegate`, which `LocalProcessTerminalView` sets to itself (checked in v1.99.5; its doc comment still says `delegate`).
+- SwiftTerm: shell events go through `processDelegate`. `terminalDelegate` may be replaced **only** by the clipboard guard, which forwards every `TerminalViewDelegate` requirement to the `LocalProcessTerminalView` except OSC 52 clipboard reads (denied). Re-check the protocol and the guard at every SwiftTerm version bump: a new requirement with a default implementation would otherwise skip the view's own one.
 - The app is **not** sandboxed: the shell must reach the whole file system.
 - Option is not Meta: `optionAsMetaKey = false`, so Option still types `|`, `{`, `}`, `[`, `]`, `~`, `\`.
 - The shell is never killed when the panel is hidden.
@@ -58,3 +58,4 @@ These are the checks that "every project check" refers to in the issue and PR te
 - Never log the shell environment.
 - Dependencies are pinned to an exact released version, and `Package.resolved` is committed.
 - The `.app` gets ad hoc code signing only (`codesign --force -s -`), with no Developer ID and no notarization.
+- OSC 52: clipboard reads are denied, so no program, local or remote, can read the clipboard. Clipboard writes are allowed (user's decision, 2026-12-05).
