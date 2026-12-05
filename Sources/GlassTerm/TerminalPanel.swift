@@ -7,15 +7,17 @@ import AppKit
 /// corner. A borderless window has no such shape.
 final class TerminalPanel: NSPanel {
   init() {
+    // Exactly these two bits: AppKit then creates no close, minimise or zoom button, so there
+    // is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable` would create all
+    // three.
     super.init(
       contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered,
       defer: false)
     titlebarAppearsTransparent = true
     titleVisibility = .hidden
-    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      standardWindowButton(button)?.isHidden = true
-    }
     isMovable = false
+    // Both lines are needed: together they remove the titled window's own full-size
+    // `NSVisualEffectView` background, which would put a system blur under the glass.
     isOpaque = false
     backgroundColor = .clear
     hasShadow = true
