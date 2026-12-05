@@ -1,7 +1,7 @@
 import AppKit
 
 /// The panel's background: a real `NSGlassEffectView` configured from `Config`.
-/// Its content view is an empty placeholder; the terminal replaces it in a later step.
+/// Its content view is a plain container that hosts the terminal (see `host(_:)`).
 final class GlassContainer: NSGlassEffectView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -18,9 +18,25 @@ final class GlassContainer: NSGlassEffectView {
     fatalError("init(coder:) is not used")
   }
 
+  /// Puts `view` inside the glass, inset by `Config.terminalPadding` on every side, and keeps it
+  /// that way when the glass resizes. Only the glass's content view is guaranteed to sit inside it.
+  func host(_ view: NSView) {
+    guard let container = contentView else { return }
+    view.translatesAutoresizingMaskIntoConstraints = false
+    container.addSubview(view)
+    let padding = Config.terminalPadding
+    NSLayoutConstraint.activate([
+      view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: padding),
+      view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -padding),
+      view.topAnchor.constraint(equalTo: container.topAnchor, constant: padding),
+      view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -padding),
+    ])
+  }
+
   /// On macOS 27 each corner follows the panel's container (the window shape), so the corner
-  /// next to a rounded display corner is larger, like a native window at the same spot. The
-  /// system recomputes it whenever the panel moves. A radius override forces a uniform radius.
+  /// next to a rounded display corner is larger, like a native window at the same spot. A
+  /// radius override forces a uniform radius. Measured on macOS 27.2: this is computed for the
+  /// first position only; while the panel is `.floating`, moving it does not recompute it.
   @available(macOS 27, *)
   override var cornerConfiguration: NSViewCornerConfiguration? {
     if let radius = Config.cornerRadiusOverride {

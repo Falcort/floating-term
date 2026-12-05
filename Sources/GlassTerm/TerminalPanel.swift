@@ -6,6 +6,9 @@ import AppKit
 /// shape: the corners then match a native window, including the one next to a rounded display
 /// corner. A borderless window has no such shape.
 final class TerminalPanel: NSPanel {
+  /// The terminal inside the glass, and the shell running in it.
+  let terminalHost = TerminalHost()
+
   init() {
     // Exactly these two bits: AppKit then creates no close, minimise or zoom button, so there
     // is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable` would create all
@@ -25,7 +28,12 @@ final class TerminalPanel: NSPanel {
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-    contentView = GlassContainer()
+    let glass = GlassContainer()
+    contentView = glass
+    glass.host(terminalHost.view)
+    // A click inside the panel then gives the keyboard to the terminal.
+    initialFirstResponder = terminalHost.view
+    makeFirstResponder(terminalHost.view)
   }
 
   /// A borderless panel never becomes key (so never gets the keyboard) unless told so.

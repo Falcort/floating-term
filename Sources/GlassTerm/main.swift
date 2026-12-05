@@ -15,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if panel.positionOnScreenUnderMouse() {
       // Not key and the app is not activated: focus and activation come in a later step.
       panel.orderFrontRegardless()
+      // The shell starts once the terminal has its final size, so it sees the right rows and columns.
+      panel.layoutIfNeeded()
+      panel.terminalHost.startShell()
     }
   }
 }
