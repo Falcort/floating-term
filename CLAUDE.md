@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Rules for every session working in this repository (planner, dev, reviewer).
+The workflow (roles, flow, comments, pings, merge methods, messages to the user) comes from the `tsouquet-workflow` plugin, pinned in `.claude/settings.json`. This file holds only what is specific to floating-term.
 
 ## 1. Project
 
@@ -11,7 +11,7 @@ Rules for every session working in this repository (planner, dev, reviewer).
 - macOS 26 minimum.
 - Terminal emulation: SwiftTerm, class `LocalProcessTerminalView`.
 - Background: `NSGlassEffectView`.
-- Plan issues (`[Plan] …`) are the source of truth. The dev implements the plan, no more and no less.
+- Plan issues (`[Plan] …`) are the source of truth.
 
 ## 2. Checks
 
@@ -29,17 +29,6 @@ These are the checks that "every project check" refers to in the issue and PR te
 - These checks apply from GlassTerm Step 1, when `Package.swift` exists. Before that, a PR states "not verifiable" for them.
 - A check with no Swift file to work on is not a pass: `swift format lint` exits 0 on empty or missing paths. Until `Sources/` holds Swift files, the checks are "not verifiable".
 - UI behaviour is not covered by commands: the user verifies it visually, following the list in each plan's acceptance criteria.
-
-## 3. Workflow
-
-- **Roles**: the planner writes the plan issues and never writes code; the dev implements; the reviewer checks the PR against the plan and never fixes anything. Only the user merges: no auto-merge, no admin bypass.
-- **Flow**: plan issue → branch `<type>/<n>-<slug>` from a freshly fetched `origin/develop` (type = feat | fix | refactor | chore | docs | ci) → PR to `develop` → reviewer verdict → the user merges.
-- **Branch type ↔ label**: the branch type maps to the issue's type label: `feat` ↔ `feature`, `fix` ↔ `bug` or `security`, `refactor` / `chore` / `docs` ↔ the same name, `ci` ↔ `chore`.
-- **Comments**: everyone shares one GitHub account, so every comment starts with its role: `[planner]`, `[dev]` or `[reviewer]`.
-- **Questions**: a dev question goes on the issue, as a `[dev]` comment with the `question` label; the planner answers with `[planner]` and removes the label. A problem with the plan found while implementing goes on the PR, with the `question` label.
-- **Pings**: GitHub does not wake the sessions. After each GitHub action, send the session concerned the link only.
-- **Merge methods**: squash into `develop`, merge commit into `master` (enforced by rulesets).
-- **Branches**: `master` is production only. Never base a branch on it, and never build or run it locally.
 
 ## 4. Quality rules
 
@@ -65,22 +54,7 @@ These are the checks that "every project check" refers to in the issue and PR te
 
 ## 6. Security
 
-- No secret, token, internal URL or personal e-mail address in code, issues, PRs, releases or messages.
 - The app adds no network access.
 - Never log the shell environment.
 - Dependencies are pinned to an exact released version, and `Package.resolved` is committed.
 - The `.app` gets ad hoc code signing only (`codesign --force -s -`), with no Developer ID and no notarization.
-- Git tags are signed with the user's SSH signing key (from their global git config), and tag signing is never disabled.
-- Repository settings change only with the user's direct OK.
-- Fail closed: an error is never read as "fine" or "up to date".
-
-## 7. Messages to the user
-
-Every message to the user ends, always last, with:
-
-```
-## 👉 À toi
-- [ ] <action, with link> — <what the user must decide + the facts or options needed to choose>
-```
-
-It lists every pending action. If nothing is pending, it reads `## 👉 À toi`, then `Rien à faire pour toi.`

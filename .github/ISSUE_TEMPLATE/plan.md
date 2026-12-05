@@ -6,7 +6,7 @@ labels: plan
 ---
 
 <!--
-Workflow (floating-term):
+Workflow (shared by all TSOUQUET projects; source: tsouquet_claude):
 - The planner plans, the dev implements, the reviewer checks the implementation against this plan.
 - Only the planner writes and edits this issue.
 - Dev question for the planner: comment here starting with [dev] and add the `question` label.
@@ -40,9 +40,9 @@ The expected outcome, in one or two sentences.
 
 ## Impacts
 - **Breaking change**: no / yes, what consumers must change
-- **Migration**: no / yes, which one, and what consumers must register
+- **Migration**: no / yes, which one, and what consumers must do
 - **Version**: none / patch / minor / major (→ x.y.z)
-- **Other projects**: none
+- **Other projects**: none / <repo>, what changes for them
 
 ## Security
 What to watch: input validation, secrets, authorization, personal data, logs.

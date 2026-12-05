@@ -1,5 +1,5 @@
 <!--
-Release notes template for floating-term (macOS app).
+Release notes template, shared by all TSOUQUET projects (source: tsouquet_claude, tsouquet-workflow plugin).
 Lives at .github/RELEASE_TEMPLATE.md. GitHub has no native release template: the planner fills
 this file and passes it to `gh release create`.
 
@@ -9,29 +9,39 @@ WHEN AND HOW
   `--verify-tag` is mandatory: the release must use the existing signed tag, never let GitHub create an unsigned one.
   A pre-release (x.y.z-rc.N) uses `--prerelease` instead of `--latest`.
 - Title: `🔖 x.y.z — <one-line summary>`. No `v` prefix, an em dash, plain text (no backticks: titles don't render them).
+- In the filled copy, replace `<REPO>` with the repository name, and x.y.z / a.b.c with this version and the previous one.
 
 LANGUAGE
-- The whole release is in English: title, summary, every section, every table. Keep code identifiers, commit subjects,
-  issue and PR titles as they are.
+- The whole release is in English: title, summary, every section, every table. When a source (CHANGELOG, PR) is
+  written in another language, translate it; keep code identifiers, commit subjects, issue and PR titles as they are.
 
-WHERE THE CONTENT COMES FROM
-- floating-term keeps no release-notes file in the repository: write each section from the PRs merged since the
-  previous tag.
+PROJECT SLOTS
+- The blocks between `<!-- slot:NAME -->` and `<!-- /slot:NAME -->` belong to this project: it writes its own guidance
+  there. Everything outside them is shared and stays identical in every project (checked by the drift check of the
+  tsouquet-workflow plugin's github-kit skill). Never edit outside a slot; propose the change to tsouquet_claude.
 
 RULES
 - Every section stays, in this order. A section with nothing to report reads `_None._` (`_Nothing to do._` for the
   migration guide), so every release has the same shape.
-- Optional sections, kept only when they have content: 🔒 Security, ⚡ Performance, 🐛 Fixed. Otherwise those items go
-  under ♻️ What changed with their emoji.
+- Optional sections, kept only when they have content: 🔒 Security, ⚡ Performance, 🐛 Fixed. Otherwise those items
+  go under ♻️ What changed with their emoji.
 - A security item in ♻️ links its advisory; the 🚨 table lists every advisory of the version.
 - Never put secrets, tokens, internal URLs or personal e-mail addresses in a release.
 -->
+<!-- slot:project -->
+<!--
+THIS PROJECT
+- What it is: GlassTerm, a floating Liquid Glass terminal for macOS (an app).
+- Where the content comes from: there is no release-notes file in the repository: each section is written from
+  the PRs merged since the previous tag.
+-->
+<!-- /slot:project -->
 
 > **<The one-line summary, in bold.>** <One or two sentences: what this release brings and who must act.> _<Patch / Minor / Major>, <non-breaking / 💥 breaking>._
 
 | Tag | Date | Type | Compare |
 |---|---|---|---|
-| `x.y.z` | YYYY-MM-DD | 🩹 Patch / 🚀 Minor / 🏗️ Major · non-breaking / 💥 breaking | [`a.b.c...x.y.z`](https://github.com/Falcort/floating-term/compare/a.b.c...x.y.z) |
+| `x.y.z` | YYYY-MM-DD | 🩹 Patch / 🚀 Minor / 🏗️ Major · non-breaking / 💥 breaking | [`a.b.c...x.y.z`](https://github.com/Falcort/<REPO>/compare/a.b.c...x.y.z) |
 
 ## ✨ What's new
 
@@ -50,20 +60,25 @@ _None._
 
 _Nothing to do._
 
+<!-- slot:migration -->
 <!-- What the reader must do, in order, after updating: a minimum macOS change, a newer Swift toolchain needed to
      build the tag, or any step to take once the app is rebuilt and reinstalled. -->
+<!-- /slot:migration -->
 
 ## ↩️ Rollback
 
-<Safe: rebuild a.b.c, nothing to undo. / The steps to go back to a.b.c, in order. / Not possible, and why.>
+<Safe: go back to a.b.c, nothing to undo. / The steps to go back to a.b.c, in order. / Not possible, and why.>
 
+<!-- slot:rollback -->
 <!-- How to go back to the previous version if this one misbehaves.
      - Going back means rebuilding the previous tag: `git checkout a.b.c && scripts/build-app.sh` replaces the
        installed app.
      - Say what going back reintroduces (a bug, an advisory, a removed setting). -->
+<!-- /slot:rollback -->
 
 ## 🚨 Security advisories
 
+<!-- slot:advisories -->
 Audited on YYYY-MM-DD against the GitHub Advisory Database.
 
 | Package | Advisories | Severity | Compiled | Status |
@@ -89,35 +104,40 @@ Also flagged, not vulnerabilities: <unmaintained `…`; yanked `…`>.
        rated High / Critical.
      - Nothing found: `_None._` instead of the table. Tag without Package.resolved:
        `_Not audited: no Package.resolved in this tag._` -->
+<!-- /slot:advisories -->
 
 ## ⚠️ Known issues
 
 _None._
 
 <!-- Known bugs or limits shipped on purpose, each with who is affected, the workaround, and the issue or
-     version that fixes it. Includes a tag moved after publication when a user may have built the old commit. -->
+     version that fixes it. Includes a tag moved after publication when a consumer may have pinned the old commit. -->
 
 ## 🔗 Compatibility
 
+<!-- slot:compatibility -->
 | Works with | Version |
 |---|---|
 | macOS | ≥ 26 |
-| Swift toolchain to build | <version, from `swift --version`> |
+| Swift toolchain to build | ≥ 6.2 |
 
 <!-- The minimum macOS (also set in Package.swift and Info.plist) and the Swift toolchain needed to build the tag. -->
+<!-- /slot:compatibility -->
 
 ## 📦 Get it
 
+<!-- slot:get-it -->
 - 🛠️ Build from the tag: `git checkout x.y.z && scripts/build-app.sh` (ad hoc signed, installed into ~/Applications).
 - 🖥️ Platform: macOS ≥ 26.
+<!-- /slot:get-it -->
 
 ## 🎯 Resolved issues
 
 | Issue | Title | Closed by |
 |---|---|---|
-| [#<n>](https://github.com/Falcort/floating-term/issues/<n>) | <issue title> | [#<pr>](https://github.com/Falcort/floating-term/pull/<pr>) |
+| [#<n>](https://github.com/Falcort/<REPO>/issues/<n>) | <issue title> | [#<pr>](https://github.com/Falcort/<REPO>/pull/<pr>) |
 
-<!-- Every issue closed by this version.
+<!-- Every issue closed by this version, including issues in other repos (Falcort/<repo>#<n>).
      - Source: the closing keywords (Closes / Fixes / Resolves #n) in the body of every PR listed in 📜 Commits, plus
        the release PR's. GitHub only links issues by itself for PRs into the default branch, so PRs into `develop`
        show no link: read the bodies (gh pr view <n> --json body).
@@ -127,19 +147,20 @@ _None._
 
 | Commit | Change | PR |
 |---|---|---|
-| [`<short sha>`](https://github.com/Falcort/floating-term/commit/<full sha>) | <commit subject, without the (#n)> | [#<n>](https://github.com/Falcort/floating-term/pull/<n>) |
+| [`<short sha>`](https://github.com/Falcort/<REPO>/commit/<full sha>) | <commit subject, without the (#n)> | [#<n>](https://github.com/Falcort/<REPO>/pull/<n>) |
 
 <!-- Every commit in the version, oldest first, each with the PR that brought it in.
      - List: git log --reverse --no-merges --format='%H %h %s' <previous tag>..x.y.z
        Merge commits are left out (branch syncs and release merges carry no change of their own).
      - PR: the `(#n)` at the end of the subject (squash merge); drop it from the Change column.
-       No `(#n)`: gh api repos/Falcort/floating-term/commits/<sha>/pulls. If the only PR returned is a release PR
+       No `(#n)`: gh api repos/Falcort/<REPO>/commits/<sha>/pulls. If the only PR returned is a release PR
        (develop → master), the commit was pushed directly: write `— direct push to <branch>`.
      - Links use the full sha; the link text is the short sha. Subjects stay as written (not translated). -->
 
 ## ✅ Release checks
 
 - 🏷️ Tag `x.y.z` → `<short sha>`, signed (GitHub: Verified).
-- 🛡️ Tag check CI: [passed](<link to the tag-check run>) <!-- tags on a commit without tag-check.yml: "not run (workflow added later)" -->
+- 🛡️ Tag check CI: [passed](<link to the tag-check run>) <!-- no tag-check workflow, or tags on a commit without it: "not run" and why -->
 - 🔀 Release PR #<n>, merged into `master` with a merge commit.
-- 🟢 CI green on the release PR.
+- 🟢 CI green on the release PR. <!-- no CI yet: "no CI" -->
+- 📓 Full history: [CHANGELOG.md](https://github.com/Falcort/<REPO>/blob/master/CHANGELOG.md) <!-- delete if the project has no CHANGELOG -->
