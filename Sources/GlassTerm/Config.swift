@@ -1,5 +1,5 @@
 import AppKit
-import Carbon
+import Carbon.HIToolbox
 
 /// Every setting of GlassTerm lives here. Edit a value, then rebuild with `scripts/build-app.sh`.
 enum Config {
@@ -42,9 +42,9 @@ enum Config {
   /// translucent as the default background, as iTerm2 does.
   static let translucentCellBackgrounds = false
 
-  /// Key code of the global shortcut that shows and hides the panel. 0x32 is `kVK_ANSI_Grave`,
+  /// Key code of the global shortcut that shows and hides the panel. `kVK_ANSI_Grave` is 0x32,
   /// the key left of 1 on a U.S. keyboard. Change it for another keyboard layout.
-  static let hotKeyKeyCode: UInt32 = 0x32
+  static let hotKeyKeyCode = UInt32(kVK_ANSI_Grave)
 
   /// Modifiers of the global shortcut, as Carbon flags: `cmdKey`, `optionKey`, `controlKey`,
   /// `shiftKey`, combined with `|`.
