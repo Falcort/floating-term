@@ -11,7 +11,7 @@ The workflow (roles, flow, comments, pings, merge methods, messages to the user)
 - macOS 26 minimum.
 - Terminal emulation: SwiftTerm, class `LocalProcessTerminalView`.
 - Background: `NSGlassEffectView`.
-- Plan issues (`[Plan] …`) are the source of truth. The dev implements the plan, no more and no less.
+- Plan issues (`[Plan] …`) are the source of truth.
 
 ## 2. Checks
 
