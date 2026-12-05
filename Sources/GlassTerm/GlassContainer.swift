@@ -5,7 +5,11 @@ import AppKit
 final class GlassContainer: NSGlassEffectView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
-    cornerRadius = Config.cornerRadiusOverride ?? Self.systemWindowCornerRadius()
+    // Computed once: the container is created once, at launch.
+    cornerRadius = Self.resolvedCornerRadius(
+      override: Config.cornerRadiusOverride,
+      system: Self.systemWindowCornerRadius(),
+      fallback: Config.fallbackCornerRadius)
     style = Config.glassStyle
     tintColor = Config.glassTint
     contentView = NSView()
@@ -15,23 +19,28 @@ final class GlassContainer: NSGlassEffectView {
     fatalError("init(coder:) is not used")
   }
 
-  /// The corner radius of a standard titled window, so the panel matches system windows.
-  /// Read once, when the container is created at launch. On macOS 27+ it comes from a window
-  /// that is never shown; before that, or if the value can't be read, it is
-  /// `Config.fallbackCornerRadius`.
-  private static func systemWindowCornerRadius() -> CGFloat {
-    if #available(macOS 27, *) {
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
-        styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-      if let contentView = window.contentView {
-        // Without a layout pass the corners can come back inconsistent.
-        contentView.layoutSubtreeIfNeeded()
-        if let radius = contentView.effectiveCornerRadii?.topLeft, (1...64).contains(radius) {
-          return radius
-        }
-      }
-    }
-    return Config.fallbackCornerRadius
+  /// Picks the corner radius: the override if there is one, else the system value when it is
+  /// plausible (within 1...64), else the fallback.
+  nonisolated static func resolvedCornerRadius(
+    override: CGFloat?, system: CGFloat?, fallback: CGFloat
+  ) -> CGFloat {
+    if let override { return override }
+    if let system, (1...64).contains(system) { return system }
+    return fallback
+  }
+
+  /// The corner radius of a standard macOS window, read from a window that is never shown.
+  /// `nil` before macOS 27 or when it can't be read, never the fallback.
+  ///
+  /// `.fullSizeContentView` is required: in a plain `.titled` window the titlebar sits above
+  /// the content view, which then reports 0 and would silently drop to the fallback.
+  /// Only `topLeft` is read: the top corners are 16 wherever the window is, while the bottom
+  /// ones follow the display's own rounded corners and depend on the window's position.
+  static func systemWindowCornerRadius() -> CGFloat? {
+    guard #available(macOS 27, *) else { return nil }
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+      styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    return window.contentView?.effectiveCornerRadii?.topLeft
   }
 }
