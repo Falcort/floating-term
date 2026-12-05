@@ -35,8 +35,9 @@ final class GlassContainer: NSGlassEffectView {
 
   /// On macOS 27 each corner follows the panel's container (the window shape), so the corner
   /// next to a rounded display corner is larger, like a native window at the same spot. A
-  /// radius override forces a uniform radius. Measured on macOS 27.2: this is computed for the
-  /// first position only; while the panel is `.floating`, moving it does not recompute it.
+  /// radius override forces a uniform radius. macOS 27.2 recomputes the corners when the panel
+  /// moves only at the `.normal` window level, which is why `TerminalPanel.move(to:)` lowers
+  /// the level around every `setFrame`.
   @available(macOS 27, *)
   override var cornerConfiguration: NSViewCornerConfiguration? {
     if let radius = Config.cornerRadiusOverride {
