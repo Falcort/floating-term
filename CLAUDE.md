@@ -28,11 +28,13 @@ These are the checks that "every project check" refers to in the issue and PR te
 - Format uses the swift-format bundled with the toolchain, with its default configuration.
 - These checks apply from GlassTerm Step 1, when `Package.swift` exists. Before that, a PR states "not verifiable" for them.
 - A check with no Swift file to work on is not a pass: `swift format lint` exits 0 on empty or missing paths. Until `Sources/` holds Swift files, the checks are "not verifiable".
-- UI behaviour is not covered by commands: the user verifies it visually, following the list in each plan's acceptance criteria.
+- Visual QA, on top of the shared rules:
+  - **Device and size**: the MacBook Pro's built-in display (1512 × 993 pt), with the Dock hidden (the user's setting) and shown. The panel is 40% wide, at an 8 pt margin.
+  - **App left running**: the dev leaves the app built from the PR branch running, for the user's User checks.
+  - **Project override** (approved by the user on 2026-12-05): Liquid Glass and the corner masks only exist when the window server composites the real window. So the dev may show the GlassTerm panel on screen and capture only that window (`screencapture -x -o -l <id>`), never clicking, typing or bringing another app forward. Before every on-screen capture, the dev asks the planner (SendMessage). The planner answers only when the user isn't doing their checks.
 
 ## 4. Quality rules
 
-- One step at a time. Never start the next plan on your own.
 - Check the real APIs (installed SDK, pinned SwiftTerm version) instead of assuming. Report any deviation from the plan.
 - Small, clear commits.
 - Short, readable code.
