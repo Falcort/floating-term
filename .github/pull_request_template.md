@@ -1,7 +1,7 @@
 <!--
-Workflow (floating-term):
+Workflow (shared by all TSOUQUET projects; source: tsouquet_claude):
 - Opened by the dev once the plan is implemented. Base branch: develop.
-  Branch name: <type>/<issue>-<slug>, type = feat | fix | refactor | chore | docs | ci (e.g. feat/12-keyed-loader).
+  Branch name: <type>/<issue>-<slug>, type = feat | fix | refactor | chore | docs | ci (e.g. feat/12-login-form).
 - Title: Conventional Commits, e.g. `feat(auth): …`, `fix: …`; add `!` for a breaking change (`feat(api)!: …`).
 - Labels: the plan's type label, plus `breaking` / `cross-project` when they apply.
 - Dev and reviewer discuss here. Every comment starts with its author's role: [dev], [reviewer] or [planner].
@@ -28,7 +28,7 @@ None. / What differs and why, with a link to the comment where the planner agree
 
 ## Impacts
 - **Breaking change**: no / yes, what consumers must change
-- **Migration**: no / yes, which one, and what consumers must register
+- **Migration**: no / yes, which one, and what consumers must do
 - **Version**: none / x.y.z
 
 ## Verification
