@@ -38,6 +38,10 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
   /// How many shells this host has started, the first one and every restart.
   private(set) var shellStarts = 0
 
+  /// Called after a shell exited and a new one was started. Not called when the restart guard
+  /// gives up, so that the owner keeps the message visible.
+  var onShellRestarted: (@MainActor () -> Void)?
+
   /// A shell that exits sooner than this after it started counts as a failed start.
   private static let quickExitDelay: TimeInterval = 2
 
@@ -93,6 +97,7 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
     view.feed(text: "\u{1B}c")  // full reset, so the old screen does not linger
     view.applyColors()
     startShell()
+    onShellRestarted?()
   }
 
   /// SwiftTerm already writes the error in the terminal; no restart.
