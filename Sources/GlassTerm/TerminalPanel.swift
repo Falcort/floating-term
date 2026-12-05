@@ -31,6 +31,8 @@ final class TerminalPanel: NSPanel {
     let glass = GlassContainer()
     contentView = glass
     glass.host(terminalHost.view)
+    // A shell that exited and was replaced hides the panel; the next show brings a fresh prompt.
+    terminalHost.onShellRestarted = { [weak self] in self?.hide() }
     // A click inside the panel then gives the keyboard to the terminal.
     initialFirstResponder = terminalHost.view
     makeFirstResponder(terminalHost.view)
@@ -57,6 +59,24 @@ final class TerminalPanel: NSPanel {
       height: visibleFrame.height - 2 * margin)
   }
 
+  /// Whether `new` is really another frame than `old`. AppKit rounds a window's frame to whole
+  /// device pixels (588.8 pt reads back as 589), so a difference under a point is no move.
+  nonisolated static func needsMove(from old: NSRect, to new: NSRect) -> Bool {
+    abs(old.minX - new.minX) > 1 || abs(old.minY - new.minY) > 1
+      || abs(old.width - new.width) > 1 || abs(old.height - new.height) > 1
+  }
+
+  /// Gives the panel `newFrame`, if that is a move. macOS computes the corners that follow the
+  /// display's rounded corners only at the `.normal` window level, so the level is lowered for
+  /// the `setFrame` and put back after it. Set at `.floating` (also in `init`, with an empty
+  /// frame), the bottom-left corner would be a plain 16 pt one.
+  func move(to newFrame: NSRect) {
+    guard Self.needsMove(from: frame, to: newFrame) else { return }
+    level = .normal
+    setFrame(newFrame, display: true)
+    level = .floating
+  }
+
   /// Moves the panel to the screen under the mouse (else the main screen, else the first one).
   /// Returns `false`, and does nothing, when there is no screen at all.
   func positionOnScreenUnderMouse() -> Bool {
@@ -64,11 +84,23 @@ final class TerminalPanel: NSPanel {
     let screen =
       NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
     guard let screen else { return false }
-    setFrame(Self.frame(in: screen.visibleFrame), display: true)
-    // Set after the frame, not in `init`: with the level set while the frame is still empty,
-    // macOS 27.2 draws the bottom-left corner as a plain 16 pt one instead of the larger
-    // corner that follows the display's rounded corner (measured on the drawn window).
-    level = .floating
+    move(to: Self.frame(in: screen.visibleFrame))
     return true
+  }
+
+  /// Shows the panel on the screen under the mouse. It neither activates the app nor becomes
+  /// key: keyboard focus is a later step, so the user still clicks in the panel to type.
+  func show() {
+    guard positionOnScreenUnderMouse() else { return }
+    orderFrontRegardless()
+  }
+
+  /// Hides the panel. The shell keeps running: it is never terminated by hiding.
+  func hide() {
+    orderOut(nil)
+  }
+
+  func toggle() {
+    if isVisible { hide() } else { show() }
   }
 }
