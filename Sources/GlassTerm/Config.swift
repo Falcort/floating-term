@@ -8,12 +8,13 @@ enum Config {
   /// Gap in points between the panel and the screen edges, so the rounded corners show.
   static let panelMargin: CGFloat = 8
 
-  /// Corner radius of the glass in points. `nil` follows the system window radius (macOS 27+);
-  /// a number forces that radius.
+  /// Corner radius of the panel in points. `nil` lets the system shape the corners (macOS 27+:
+  /// like a native window at the same spot, so concentric with the display's rounded corners);
+  /// a number forces that uniform radius on all four corners.
   static let cornerRadiusOverride: CGFloat? = nil
 
-  /// Corner radius used on macOS 26, or when the system radius can't be read. macOS 27.2
-  /// reports 16 points for standard windows.
+  /// Uniform radius before macOS 27, and the minimum of the concentric radius on macOS 27.
+  /// macOS 27.2 gives a standard window 16 points away from the display corners.
   static let fallbackCornerRadius: CGFloat = 16
 
   /// Glass style: `.regular` or `.clear`.
