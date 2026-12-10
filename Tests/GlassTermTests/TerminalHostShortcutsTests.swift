@@ -4,34 +4,16 @@ import Testing
 @testable import GlassTerm
 @testable import SwiftTerm
 
-/// The standard shortcuts on a host. No test uses the real clipboard: the view's
-/// `selectionPasteboard`, which defaults to `NSPasteboard.general`, is replaced by a private,
-/// uniquely named pasteboard, and released at the end. The tests that need a shell run a real
-/// `/bin/sh` and kill it for real (see `TerminalHostTests`).
+/// The standard shortcuts on a host that starts no shell. No test uses the real clipboard: the
+/// view's `selectionPasteboard`, which defaults to `NSPasteboard.general`, is replaced by a private
+/// pasteboard (see `makePrivatePasteboard`). The tests that need a real shell are in the
+/// serialized `TerminalHostTests` suite (`TerminalHostShellShortcutsTests.swift`).
 @MainActor
 struct TerminalHostShortcutsTests {
   private func makeHost() -> TerminalHost {
     let host = TerminalHost(shellPath: "/bin/sh")
     host.view.frame = NSRect(x: 0, y: 0, width: 600, height: 300)
     return host
-  }
-
-  /// A host whose copy and paste use a private pasteboard that holds `content`.
-  private func makeHostWithPrivatePasteboard(
-    holding content: String
-  ) -> (host: TerminalHost, pasteboard: NSPasteboard) {
-    let host = makeHost()
-    let pasteboard = NSPasteboard(name: NSPasteboard.Name("glassterm-test-\(UUID().uuidString)"))
-    pasteboard.clearContents()
-    pasteboard.setString(content, forType: .string)
-    host.view.selectionPasteboard = pasteboard
-    return (host, pasteboard)
-  }
-
-  private func killShell(of host: TerminalHost) {
-    host.view.processDelegate = nil  // end the test's shell without a restart
-    let pid = host.view.process.shellPid
-    if pid > 1 { kill(pid, SIGKILL) }
   }
 
   private func wait(until condition: () -> Bool) async throws {
@@ -41,26 +23,13 @@ struct TerminalHostShortcutsTests {
     }
   }
 
-  /// Everything the terminal shows, scrollback included, as one text.
-  private func screenText(of host: TerminalHost) -> String {
-    host.selectAll()
-    return host.view.getSelection() ?? ""
-  }
-
-  /// The `rows cols` lines that `stty size` printed, in order.
-  private func reportedSizes(of host: TerminalHost) -> [[Int]] {
-    screenText(of: host).split(separator: "\n").compactMap { line in
-      let words = line.split(separator: " ")
-      let numbers = words.compactMap { Int($0) }
-      return words.count == 2 && numbers.count == 2 ? numbers : nil
-    }
-  }
-
   // MARK: Copy, paste, select all
 
   @Test func copyWithASelectionPutsExactlyTheSelectedTextOnThePasteboard() {
-    let (host, pasteboard) = makeHostWithPrivatePasteboard(holding: "old")
+    let host = makeHost()
+    let pasteboard = makePrivatePasteboard(holding: "old")
     defer { pasteboard.releaseGlobally() }
+    host.view.selectionPasteboard = pasteboard
     host.view.feed(text: "alpha")
     host.selectAll()
     #expect(host.view.selectionActive)
@@ -72,28 +41,15 @@ struct TerminalHostShortcutsTests {
   }
 
   @Test func copyWithoutASelectionLeavesThePasteboardAlone() {
-    let (host, pasteboard) = makeHostWithPrivatePasteboard(holding: "keep me")
+    let host = makeHost()
+    let pasteboard = makePrivatePasteboard(holding: "keep me")
     defer { pasteboard.releaseGlobally() }
+    host.view.selectionPasteboard = pasteboard
     host.view.feed(text: "some text\r\n")
     #expect(!host.view.selectionActive)
 
     #expect(!host.copySelection())
     #expect(pasteboard.string(forType: .string) == "keep me")
-  }
-
-  @Test func pasteTypesThePasteboardTextAtThePrompt() async throws {
-    let (host, pasteboard) = makeHostWithPrivatePasteboard(holding: "echo PASTED_$((6*7))")
-    defer { pasteboard.releaseGlobally() }
-    host.startShell()
-    // Input typed before the shell sets up its line editing can be lost: wait for the prompt.
-    try await wait { screenText(of: host).contains("$ ") }
-    host.paste()
-    // The paste reaches the shell a moment later; Enter must come after it.
-    try await wait { screenText(of: host).contains("echo PASTED_$((6*7))") }
-    host.view.send(txt: "\n")  // the paste has no newline: this runs it
-    try await wait { screenText(of: host).contains("PASTED_42\n") }
-    #expect(screenText(of: host).contains("PASTED_42\n"))
-    killShell(of: host)
   }
 
   @Test func selectAllSelectsTheWholeTerminal() {
@@ -135,22 +91,6 @@ struct TerminalHostShortcutsTests {
     host.clear()
   }
 
-  @Test func theShellIsInTheForegroundAtItsPromptAndNotWhileAProgramRuns() async throws {
-    let host = makeHost()
-    host.startShell()
-    try await wait { host.shellIsInForeground }
-    #expect(host.shellIsInForeground)
-
-    host.view.send(txt: "sleep 30\n")  // a program of its own process group
-    try await wait { !host.shellIsInForeground }
-    #expect(!host.shellIsInForeground)
-
-    host.view.send([0x03])  // Ctrl+C ends the sleep: the shell is back at its prompt
-    try await wait { host.shellIsInForeground }
-    #expect(host.shellIsInForeground)
-    killShell(of: host)
-  }
-
   // MARK: Font size
 
   @Test func theFontSizeStepsAndTheViewFollows() {
@@ -181,23 +121,5 @@ struct TerminalHostShortcutsTests {
     #expect(host.view.font.pointSize == Config.minFontSize)
     #expect(!host.changeFontSize(by: -Config.fontSizeStep))
     #expect(host.view.font.pointSize == Config.minFontSize)
-  }
-
-  @Test func theShellGetsTheNewRowsAndColumnsAfterAFontChange() async throws {
-    let host = makeHost()
-    host.startShell()
-    host.view.send(txt: "stty size\n")
-    try await wait { reportedSizes(of: host).count == 1 }
-    let before = try #require(reportedSizes(of: host).first)
-
-    #expect(host.changeFontSize(by: 6))
-    host.view.send(txt: "stty size\n")
-    try await wait { reportedSizes(of: host).count == 2 }
-    let after = try #require(reportedSizes(of: host).last)
-
-    // A bigger font leaves room for fewer rows and columns.
-    #expect(after[0] < before[0])
-    #expect(after[1] < before[1])
-    killShell(of: host)
   }
 }

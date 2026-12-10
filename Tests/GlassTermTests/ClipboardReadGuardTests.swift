@@ -87,6 +87,11 @@ struct ClipboardReadGuardTests {
     host.view.frame = NSRect(x: 0, y: 0, width: 600, height: 300)
     host.startShell()
     #expect(host.shellStarts == 1)
+    // Killed the instant it starts, a shell can exit before SwiftTerm watches it: wait until it is up.
+    let upDeadline = Date().addingTimeInterval(5)
+    while !host.shellIsInForeground && Date() < upDeadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
     // An interactive shell ignores SIGTERM, so `terminate()` would not end it: kill it.
     func killShell() {
       let pid = host.view.process.shellPid

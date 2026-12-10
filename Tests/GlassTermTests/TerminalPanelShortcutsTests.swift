@@ -73,9 +73,7 @@ struct TerminalPanelShortcutsTests {
     holding content: String
   ) -> (panel: TerminalPanel, pasteboard: NSPasteboard) {
     let panel = makePanel()
-    let pasteboard = NSPasteboard(name: NSPasteboard.Name("glassterm-test-\(UUID().uuidString)"))
-    pasteboard.clearContents()
-    pasteboard.setString(content, forType: .string)
+    let pasteboard = makePrivatePasteboard(holding: content)
     panel.terminalHost.view.selectionPasteboard = pasteboard
     return (panel, pasteboard)
   }
