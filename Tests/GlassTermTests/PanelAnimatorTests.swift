@@ -223,8 +223,17 @@ struct PanelAnimatorTests {
     var peak = 0.0
     for step in 0...100 { peak = max(peak, Spring.progress(Double(step) / 100)) }
     #expect(peak > 1)  // it is a spring
-    #expect(peak < 1.1)  // a small overshoot
-    #expect(abs(Spring.progress(0.99) - 1) < 0.01)  // no jump at the end
+    #expect(peak < 1.03)  // a small overshoot
+    #expect(abs(Spring.progress(0.99) - 1) < 0.005)  // no jump at the end
+  }
+
+  @Test func theMotionIsSpreadOverTheDurationSoThatTheEyeSeesIt() {
+    // A spring that covers the whole way in the first fifth of the duration is over in about
+    // 70 ms at 0.35 s: it reads as a blink. Half the way takes at least a tenth of the duration
+    // and the first fifth does not complete it.
+    #expect(Spring.progress(0.1) < 0.5)
+    #expect(Spring.progress(0.2) < 0.7)
+    #expect(Spring.progress(0.5) > 0.9)  // and it is nearly there by the middle
   }
 
   // MARK: Pressing Cmd+` during an animation
@@ -303,6 +312,54 @@ struct PanelAnimatorTests {
     #expect(animator.black.alphaValue == 0)
     #expect(animator.glass.alphaValue == 1)
     #expect(animator.progress == 1)
+  }
+
+  @Test func theShapeWindowCoversTheScreenExactlyAndThePillStartsAtTheCutoutInItsCoordinates()
+    throws
+  {
+    _ = NSApplication.shared
+    // The built-in display, and one placed to the left of it, as with an external display.
+    for origin in [CGPoint(x: 0, y: 0), CGPoint(x: -1512, y: 0), CGPoint(x: 1512, y: -200)] {
+      let animator = PanelAnimator()
+      let screenThere = NSRect(origin: origin, size: screen.size)
+      let cutoutThere = cutout.offsetBy(dx: origin.x, dy: origin.y)
+      let panelThere = panel.offsetBy(dx: origin.x, dy: origin.y)
+      let track = try #require(
+        PanelAnimator.track(
+          kind: .morph, cutout: cutoutThere, panelFrame: panelThere, panelCornerRadii: radii,
+          screenFrame: screenThere))
+      animator.configure(track: track, screenFrame: screenThere)
+
+      // The helper's own frame is the screen's: a window frame, so whole points only.
+      #expect(animator.shapeWindow?.frame == screenThere)
+
+      // At t = 0 the pill is the cutout, in the helper's coordinates: the cutout minus the screen's
+      // origin. Its half points are kept, since it is a layer inside the window, not the window.
+      animator.apply(t: 0)
+      #expect(animator.glass.frame == cutout)
+      #expect(animator.black.frame == cutout)
+      #expect(animator.black.frame.minX == 726.5)
+      #expect(animator.black.frame.width == 59)
+
+      animator.apply(t: 1)
+      #expect(animator.glass.frame == panel)
+    }
+  }
+
+  @Test func theShapeNeverGoesPastTheCutoutOnTheWayBackIntoIt() throws {
+    _ = NSApplication.shared
+    let animator = PanelAnimator()
+    let track = try #require(track(.morph))
+    animator.configure(track: track, screenFrame: screen)
+    // A spring running backwards overshoots to a negative t: the pill must stay at the cutout
+    // and not swing out beside the camera.
+    animator.apply(t: -0.03)
+    #expect(animator.black.frame == cutout)
+    #expect(animator.glass.frame == cutout)
+    #expect(animator.progress == 0)
+    // The other end may go a little past the panel.
+    animator.apply(t: 1.02)
+    #expect(animator.glass.frame.width > panel.width)
   }
 
   @Test func onAScreenNotAtTheOriginTheShapeIsDrawnRelativeToTheScreen() throws {

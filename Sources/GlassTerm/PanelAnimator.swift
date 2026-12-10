@@ -127,9 +127,11 @@ struct ShapeTrack: Equatable {
 /// A spring that settles at 1 (see `progress`).
 enum Spring {
   /// How much the spring is damped: below 1 it overshoots a little before it settles.
-  static let damping = 0.75
-  /// Natural frequency, in radians per duration: high enough to be at rest by the end.
-  static let frequency = 14.0
+  static let damping = 0.8
+  /// Natural frequency, in radians per duration. It sets how much of the duration the motion
+  /// takes: at 8 the shape covers half of the way by a fifth of the duration and nine tenths by half
+  /// of it, and is at rest by the end (14 was over within a fifth, too quick to see).
+  static let frequency = 8.0
 
   /// The spring's position at `u`, the fraction of the duration that has passed (0...1). Exactly 0
   /// at 0 and exactly 1 from 1 on, with a small overshoot in between.
@@ -315,11 +317,13 @@ final class PanelAnimator {
     return window
   }
 
-  /// Draws the shape at `t` (it can pass 1 a little, with a spring).
+  /// Draws the shape at `t`. A spring can pass 1 a little, and the shape then goes slightly past
+  /// the panel. It never goes below 0: past the cutout the pill would swing out beside the camera
+  /// instead of ending inside it.
   func apply(t: Double) {
     guard let track else { return }
     progress = min(max(t, 0), 1)
-    let state = track.state(at: CGFloat(t))
+    let state = track.state(at: CGFloat(max(t, 0)))
     let rect = state.rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
