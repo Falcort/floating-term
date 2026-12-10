@@ -3,19 +3,6 @@ import Testing
 
 @testable import GlassTerm
 
-/// A clock that the test winds by hand: it records what the animator schedules and runs it on demand.
-@MainActor
-private final class ManualClock {
-  var pending: [(delay: Double, action: @MainActor () -> Void)] = []
-
-  func schedule(_ delay: Double, _ action: @escaping @MainActor () -> Void) {
-    pending.append((delay, action))
-  }
-
-  /// Runs what was scheduled `index`-th.
-  func fire(_ index: Int) { pending[index].action() }
-}
-
 /// The pure decisions of the animation, and the shape window, which is built and drawn but never
 /// shown: nothing appears on screen.
 @MainActor

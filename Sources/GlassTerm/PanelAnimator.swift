@@ -271,15 +271,30 @@ final class PanelAnimator {
 
   private let schedule: Scheduler
 
+  /// Puts a window up (`true`) or takes it away (`false`). A test passes its own, so that no
+  /// window ever reaches the screen.
+  typealias Ordering = @MainActor (_ window: NSWindow, _ front: Bool) -> Void
+
+  private let order: Ordering
+
   init(
     schedule: @escaping Scheduler = { delay, action in
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(delay))
         action()
       }
+    },
+    order: @escaping Ordering = { window, front in
+      if front { window.orderFrontRegardless() } else { window.orderOut(nil) }
     }
   ) {
     self.schedule = schedule
+    self.order = order
+  }
+
+  /// Runs `action` after `delay` seconds on the animator's clock, for what must settle with it.
+  func after(_ delay: Double, _ action: @escaping @MainActor () -> Void) {
+    schedule(delay, action)
   }
 
   /// Counts the plays, so that the watchdog of an older one does nothing.
@@ -324,7 +339,7 @@ final class PanelAnimator {
   /// panel. It does not activate the app.
   func present(track: ShapeTrack, screenFrame: NSRect, at t: Double) {
     configure(track: track, screenFrame: screenFrame)
-    window?.orderFrontRegardless()
+    if let window { order(window, true) }
     apply(t: t)
   }
 
@@ -374,18 +389,19 @@ final class PanelAnimator {
   /// A new play replaces the one running: its completion is never called.
   func play(
     track: ShapeTrack, screenFrame: NSRect, from: Double, to: Double, duration: Double,
-    completion: @escaping @MainActor () -> Void
+    handOff: Double = 0, completion: @escaping @MainActor () -> Void
   ) {
     cancelClock()
     present(track: track, screenFrame: screenFrame, at: from)
-    begin(from: from, to: to, duration: duration, completion: completion)
+    begin(from: from, to: to, duration: duration, handOff: handOff, completion: completion)
   }
 
   /// Starts the clock of a play on the prepared shape window, and the watchdog behind it. The
   /// display link drives the frames; if it never fires, the watchdog finishes the play by hand
-  /// once its duration and `Config.animationWatchdogMargin` have passed.
+  /// once its duration, the hand-off after it and `Config.animationWatchdogMargin` have passed.
   func begin(
-    from: Double, to: Double, duration: Double, completion: @escaping @MainActor () -> Void
+    from: Double, to: Double, duration: Double, handOff: Double = 0,
+    completion: @escaping @MainActor () -> Void
   ) {
     cancelClock()
     playToken += 1
@@ -400,7 +416,9 @@ final class PanelAnimator {
       link.add(to: .main, forMode: .common)
       self.link = link
     }
-    schedule(self.duration + Config.animationWatchdogMargin) { [weak self] in
+    // The play's own length, the hand-off that follows on a show (driven by AppKit, not by the
+    // display link), and the margin: a normal finish can never be cut short.
+    schedule(self.duration + handOff + Config.animationWatchdogMargin) { [weak self] in
       self?.watchdogFired(token)
     }
   }
@@ -448,7 +466,7 @@ final class PanelAnimator {
   /// Stops any play and takes the shape window away. The window is kept for the next time.
   func stop() {
     cancelClock()
-    window?.orderOut(nil)
+    if let window { order(window, false) }
     resetAlpha()
   }
 }

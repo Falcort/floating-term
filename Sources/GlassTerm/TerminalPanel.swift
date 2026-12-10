@@ -5,9 +5,9 @@ import AppKit
 /// It is a titled window with all its chrome hidden, so that macOS itself makes the window
 /// shape: the corners then match a native window, including the one next to a rounded display
 /// corner. A borderless window has no such shape.
-final class TerminalPanel: NSPanel {
+class TerminalPanel: NSPanel {
   /// The terminal inside the glass, and the shell running in it.
-  let terminalHost = TerminalHost()
+  let terminalHost: TerminalHost
 
   /// How the panel, and the animation's shape window, behave across Spaces and full-screen apps.
   /// One value for both, so that the shape appears wherever the panel does.
@@ -16,7 +16,7 @@ final class TerminalPanel: NSPanel {
   ]
 
   /// Draws the shape that the panel shows and hides through (see `PanelAnimator`).
-  let shapeAnimator = PanelAnimator()
+  let shapeAnimator: PanelAnimator
 
   /// Where showing and hiding stands: Cmd+` during an animation reverses it.
   private(set) var phase: PanelPhase = .hidden
@@ -27,7 +27,9 @@ final class TerminalPanel: NSPanel {
   /// The shape of the last show, played backwards by the hide that follows.
   private var shown: (track: ShapeTrack, screenFrame: NSRect, duration: Double)?
 
-  init() {
+  init(shellPath: String? = Config.shellPath, shapeAnimator: PanelAnimator = PanelAnimator()) {
+    terminalHost = TerminalHost(shellPath: shellPath)
+    self.shapeAnimator = shapeAnimator
     // `.titled` and `.fullSizeContentView`: AppKit then creates no close, minimise or zoom
     // button, so there is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable`
     // would create all three. `.nonactivatingPanel` lets the panel take the keyboard without
@@ -221,7 +223,7 @@ final class TerminalPanel: NSPanel {
     makeFirstResponder(terminalHost.view)
     shapeAnimator.play(
       track: track, screenFrame: screen.frame, from: wasClosing ? shapeAnimator.progress : 0,
-      to: 1, duration: duration
+      to: 1, duration: duration, handOff: Config.fallbackAnimationDuration
     ) { [weak self] in self?.finishShow(token) }
   }
 
@@ -242,19 +244,19 @@ final class TerminalPanel: NSPanel {
   /// what is behind it, so taking it away at once would make the text pop in.
   private func finishShow(_ token: Int) {
     guard token == generation else { return }
-    NSAnimationContext.runAnimationGroup(
-      { context in
-        context.duration = Config.fallbackAnimationDuration
-        self.animator().alphaValue = 1
-        self.shapeAnimator.shapeWindow?.animator().alphaValue = 0
-      },
-      completionHandler: { [weak self] in
-        Task { @MainActor in
-          guard let self, token == self.generation else { return }
-          self.shapeAnimator.stop()
-          self.phase = self.phase.afterAnimation
-        }
-      })
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = Config.fallbackAnimationDuration
+      self.animator().alphaValue = 1
+      self.shapeAnimator.shapeWindow?.animator().alphaValue = 0
+    }
+    // The state does not wait for AppKit's animation: it settles on the animator's own clock,
+    // with the panel fully opaque and the shape window gone.
+    shapeAnimator.after(Config.fallbackAnimationDuration) { [weak self] in
+      guard let self, token == self.generation else { return }
+      self.alphaValue = 1
+      self.shapeAnimator.stop()
+      self.phase = self.phase.afterAnimation
+    }
   }
 
   /// Hides the panel. It goes at once, so that the keyboard is back in the previous app right
