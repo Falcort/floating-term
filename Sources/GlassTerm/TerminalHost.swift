@@ -125,12 +125,11 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
   }
 
   /// Clears the scrollback, and has the shell clear the screen when it is at its prompt (see
-  /// `clearSteps`). The view's own `clearScrollback()` is not reachable from here, so the standard
-  /// "erase scrollback" sequence (ESC [ 3 J) goes to the view instead, which does the same.
+  /// `clearSteps`). The view's `clearScrollback()` leaves the visible screen alone.
   func clear() {
     for step in Self.clearSteps(shellInForeground: shellIsInForeground) {
       switch step {
-      case .clearScrollback: view.feed(text: "\u{1B}[3J")
+      case .clearScrollback: view.clearScrollback()
       case .redrawPrompt: view.send([0x0C])
       }
     }
