@@ -9,6 +9,12 @@ final class TerminalPanel: NSPanel {
   /// The terminal inside the glass, and the shell running in it.
   let terminalHost = TerminalHost()
 
+  /// How the panel, and the animation's shape window, behave across Spaces and full-screen apps.
+  /// One value for both, so that the shape appears wherever the panel does.
+  static let collectionBehavior: NSWindow.CollectionBehavior = [
+    .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle,
+  ]
+
   /// Draws the shape that the panel shows and hides through (see `PanelAnimator`).
   let shapeAnimator = PanelAnimator()
 
@@ -42,12 +48,13 @@ final class TerminalPanel: NSPanel {
     // NSPanel hides itself when the app is not active, and this app never is.
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
-    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    collectionBehavior = Self.collectionBehavior
     let glass = GlassContainer()
     contentView = glass
     glass.host(terminalHost.view)
     // A shell that exited and was replaced hides the panel; the next show brings a fresh prompt.
     terminalHost.onShellRestarted = { [weak self] in self?.hide() }
+    shapeAnimator.warmUp()
     // A click inside the panel then gives the keyboard to the terminal.
     initialFirstResponder = terminalHost.view
     makeFirstResponder(terminalHost.view)

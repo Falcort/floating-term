@@ -153,8 +153,12 @@ final class PanelAnimator {
   // MARK: Pure decisions
 
   /// The camera cutout, from the two areas either side of it (`NSScreen.auxiliaryTopLeftArea` and
-  /// `auxiliaryTopRightArea`, in the same coordinates as `screenFrame`): the gap between them, as
-  /// high as they are, at the top of the screen. `nil` with no such areas, or no gap.
+  /// `auxiliaryTopRightArea`): the gap between them, as high as they are, at the top of the screen,
+  /// in the same coordinates as `screenFrame`. The SDK does not say whether the areas are in those
+  /// global coordinates or in the screen's own, which differ for a screen that does not start at
+  /// x = 0 (a display placed beside another): areas that start at the screen's own origin, not at
+  /// its frame's, are taken as the screen's own and moved to the frame. `nil` with no such areas,
+  /// or no gap.
   nonisolated static func cutoutRect(
     auxiliaryTopLeft: NSRect?, auxiliaryTopRight: NSRect?, screenFrame: NSRect
   ) -> NSRect? {
@@ -163,8 +167,11 @@ final class PanelAnimator {
     else { return nil }
     let height = max(left.height, right.height)
     guard height > 0 else { return nil }
+    let isLocal = abs(left.minX - screenFrame.minX) >= 1 && abs(left.minX) < 1
+    let shift = isLocal ? screenFrame.minX : 0
     return NSRect(
-      x: left.maxX, y: screenFrame.maxY - height, width: right.minX - left.maxX, height: height)
+      x: left.maxX + shift, y: screenFrame.maxY - height, width: right.minX - left.maxX,
+      height: height)
   }
 
   /// Which animation to use. Reduce Motion gives a fade, even with a cutout. A duration of 0 means
@@ -272,9 +279,14 @@ final class PanelAnimator {
   // The first frame of a play, its range and its clock.
   private var from = 0.0
   private var to = 1.0
-  private var startTime = 0.0
+  private var startTime: Double?
   private var duration = 0.0
   private var completion: (@MainActor () -> Void)?
+
+  /// Builds the shape window ahead, hidden, so that the first show does not create it.
+  func warmUp() {
+    if window == nil { window = makeWindow() }
+  }
 
   /// Prepares the shape window for `screenFrame` and `track` without showing it.
   func configure(track: ShapeTrack, screenFrame: NSRect) {
@@ -307,9 +319,8 @@ final class PanelAnimator {
     window.isReleasedWhenClosed = false
     // `.statusBar` is above the main menu: the shape starts in the menu bar, at the camera.
     window.level = .statusBar
-    window.collectionBehavior = [
-      .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary,
-    ]
+    // Exactly the panel's, which Step 4 proved over full-screen apps and on every Space.
+    window.collectionBehavior = TerminalPanel.collectionBehavior
     let content = NSView(frame: .zero)
     content.addSubview(black)
     content.addSubview(glass)
@@ -350,7 +361,7 @@ final class PanelAnimator {
     self.to = to
     self.duration = max(duration * abs(to - from), 0.001)
     self.completion = completion
-    startTime = CACurrentMediaTime()
+    startTime = nil  // the first callback of the display link sets it
     guard let content = window?.contentView else { return }
     let link = content.displayLink(target: self, selector: #selector(step(_:)))
     link.add(to: .main, forMode: .common)
@@ -358,7 +369,11 @@ final class PanelAnimator {
   }
 
   @objc private func step(_ link: CADisplayLink) {
-    let u = (CACurrentMediaTime() - startTime) / duration
+    // The clock starts at the first frame, not at the call: on the first show the window can be
+    // late to get on screen, and a clock started earlier would have run out before it is seen.
+    let start = startTime ?? link.timestamp
+    startTime = start
+    let u = (link.timestamp - start) / duration
     apply(t: from + (to - from) * Spring.progress(u))
     guard u >= 1 else { return }
     let done = completion

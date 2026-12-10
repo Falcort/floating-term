@@ -33,6 +33,26 @@ struct PanelAnimatorTests {
         == nil)
   }
 
+  @Test func areasInTheScreensOwnCoordinatesAreMovedToItsFrame() {
+    // A display placed to the right of another starts at x = 1512. If the areas came in its own
+    // coordinates (from 0), the cutout would be off by that origin.
+    let frame = NSRect(x: 1512, y: 0, width: 1512, height: 993)
+    let local = PanelAnimator.cutoutRect(
+      auxiliaryTopLeft: left, auxiliaryTopRight: right, screenFrame: frame)
+    #expect(local == NSRect(x: 1512 + 726.5, y: 953, width: 59, height: 40))
+    // The same areas in the global coordinates of that screen need no move.
+    let globalLeft = left.offsetBy(dx: 1512, dy: 0)
+    let globalRight = right.offsetBy(dx: 1512, dy: 0)
+    let global = PanelAnimator.cutoutRect(
+      auxiliaryTopLeft: globalLeft, auxiliaryTopRight: globalRight, screenFrame: frame)
+    #expect(global == local)
+    // On a screen at the origin both readings are the same.
+    #expect(
+      PanelAnimator.cutoutRect(
+        auxiliaryTopLeft: left, auxiliaryTopRight: right, screenFrame: screen)
+        == NSRect(x: 726.5, y: 953, width: 59, height: 40))
+  }
+
   @Test func areasThatLeaveNoGapAreNoCutout() {
     let touching = NSRect(x: 726.5, y: 953, width: 785.5, height: 40)
     #expect(
@@ -273,12 +293,33 @@ struct PanelAnimatorTests {
     #expect(window.styleMask.contains(.borderless))
     #expect(window.styleMask.contains(.nonactivatingPanel))
     #expect(window.level.rawValue > NSWindow.Level.mainMenu.rawValue)
-    #expect(window.collectionBehavior.contains(.canJoinAllSpaces))
-    #expect(window.collectionBehavior.contains(.fullScreenAuxiliary))
-    #expect(window.collectionBehavior.contains(.ignoresCycle))
+    // Exactly the panel's behaviour across Spaces and full screen, and none of the three
+    // exclusive ones (managed, transient, stationary) on top of it.
+    #expect(window.collectionBehavior == TerminalPanel.collectionBehavior)
+    #expect(!window.collectionBehavior.contains(.stationary))
     #expect(!window.isOpaque)
     #expect(!window.hasShadow)
     #expect(!window.isVisible)
+  }
+
+  @Test func theShapeWindowCanBeBuiltAheadWithoutShowingIt() {
+    _ = NSApplication.shared
+    let animator = PanelAnimator()
+    #expect(animator.shapeWindow == nil)
+    animator.warmUp()
+    #expect(animator.shapeWindow != nil)
+    #expect(animator.shapeWindow?.isVisible == false)
+    let window = animator.shapeWindow
+    animator.warmUp()
+    #expect(animator.shapeWindow === window)  // built once
+  }
+
+  @Test func thePanelAndTheShapeWindowShareTheirSpacesBehaviour() {
+    _ = NSApplication.shared
+    let panel = TerminalPanel()
+    #expect(panel.collectionBehavior == TerminalPanel.collectionBehavior)
+    #expect(panel.shapeAnimator.shapeWindow?.collectionBehavior == panel.collectionBehavior)
+    #expect(panel.shapeAnimator.shapeWindow?.isVisible == false)
   }
 
   @Test func theShapeIsARealGlassViewOverABlackOne() {
