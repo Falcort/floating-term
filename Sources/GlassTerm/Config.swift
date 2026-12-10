@@ -45,6 +45,18 @@ enum Config {
   /// and back into it on hide. 0 means no animation at all.
   static let animationDuration = 0.35
 
+  /// Size in points of the small capsule that the camera morph starts from and ends in, centred
+  /// on the middle of the camera cutout. macOS reports the whole reserved zone around the camera
+  /// (59 x 40 points on a MacBook Pro) while the camera itself is a small hole in it, so a pill
+  /// of the zone's size would show around the hole. Tune it by eye. It is kept inside the zone.
+  static let cameraDotSize = CGSize(width: 12, height: 8)
+
+  /// Fraction of the camera morph, counted from the camera, over which the shape fades in when
+  /// the panel opens, and out, in reverse, when it closes, so that nothing stays visible near the
+  /// camera whatever the exact size and place of its hole. 0.2 is the first fifth of the way out
+  /// of the camera. 0 means no fade.
+  static let cameraFadePortion: CGFloat = 0.2
+
   /// Seconds of the slide and fade on a display with no camera cutout, and of the plain fade with
   /// Reduce Motion on. It is also how long the terminal text takes to fade in at the end of the
   /// morph. 0 means none of them.
