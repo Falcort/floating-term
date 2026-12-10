@@ -9,6 +9,18 @@ final class TerminalPanel: NSPanel {
   /// The terminal inside the glass, and the shell running in it.
   let terminalHost = TerminalHost()
 
+  /// Draws the shape that the panel shows and hides through (see `PanelAnimator`).
+  let shapeAnimator = PanelAnimator()
+
+  /// Where showing and hiding stands: Cmd+` during an animation reverses it.
+  private(set) var phase: PanelPhase = .hidden
+
+  /// Counts every show and hide, so that the end of an older animation is ignored.
+  private var generation = 0
+
+  /// The shape of the last show, played backwards by the hide that follows.
+  private var shown: (track: ShapeTrack, screenFrame: NSRect, duration: Double)?
+
   init() {
     // `.titled` and `.fullSizeContentView`: AppKit then creates no close, minimise or zoom
     // button, so there is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable`
@@ -158,20 +170,96 @@ final class TerminalPanel: NSPanel {
         orderFrontRegardless()
         makeKey()
         makeFirstResponder(terminalHost.view)
+        phase = .open
       }
     }
   }
 
+  /// Shows the panel: out of the camera cutout, or by the fallback. The real panel is placed as
+  /// always, at its final frame, hidden by an alpha of 0, and made key at once, so that the first
+  /// keystrokes reach the terminal while the shape plays; it fades in when the shape arrives.
+  /// With no animation it is today's `prepare(showing: true)`.
   func show() {
-    prepare(showing: true)
+    guard let screen = screenUnderMouse() else { return }
+    generation += 1
+    let token = generation
+    let wasClosing = phase == .closing
+    phase = .opening
+    prepare(showing: false)
+
+    let cutout = PanelAnimator.cutoutRect(
+      auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
+      auxiliaryTopRight: screen.auxiliaryTopRightArea,
+      screenFrame: screen.frame)
+    let kind = PanelAnimator.animationKind(
+      cutout: cutout, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      cameraEnabled: Config.cameraAnimationEnabled, duration: Config.animationDuration,
+      fallbackDuration: Config.fallbackAnimationDuration)
+    guard
+      let track = PanelAnimator.track(
+        kind: kind, cutout: cutout, panelFrame: frame,
+        panelCornerRadius: Config.cornerRadiusOverride ?? Config.fallbackCornerRadius,
+        screenFrame: screen.frame)
+    else {
+      shapeAnimator.stop()
+      shown = nil
+      alphaValue = 1
+      prepare(showing: true)
+      return
+    }
+    let duration = kind == .morph ? Config.animationDuration : Config.fallbackAnimationDuration
+    shown = (track, screen.frame, duration)
+    alphaValue = 0
+    orderFrontRegardless()
+    makeKey()
+    makeFirstResponder(terminalHost.view)
+    shapeAnimator.play(
+      track: track, screenFrame: screen.frame, from: wasClosing ? shapeAnimator.progress : 0,
+      to: 1, duration: duration
+    ) { [weak self] in self?.finishShow(token) }
   }
 
-  /// Hides the panel. The shell keeps running: it is never terminated by hiding.
+  /// The shape arrived: the real panel fades in over it, then the shape window goes.
+  private func finishShow(_ token: Int) {
+    guard token == generation else { return }
+    NSAnimationContext.runAnimationGroup(
+      { context in
+        context.duration = Config.fallbackAnimationDuration
+        self.animator().alphaValue = 1
+      },
+      completionHandler: { [weak self] in
+        Task { @MainActor in
+          guard let self, token == self.generation else { return }
+          self.shapeAnimator.stop()
+          self.phase = self.phase.afterAnimation
+        }
+      })
+  }
+
+  /// Hides the panel. It goes at once, so that the keyboard is back in the previous app right
+  /// away; the shape then plays backwards, into the camera. The shell keeps running: it is never
+  /// terminated by hiding.
   func hide() {
+    guard phase == .opening || phase == .open else { return }
+    generation += 1
+    let token = generation
+    phase = .closing
     orderOut(nil)
+    guard let shown else {
+      phase = .hidden
+      return
+    }
+    shapeAnimator.play(
+      track: shown.track, screenFrame: shown.screenFrame, from: shapeAnimator.progress, to: 0,
+      duration: shown.duration
+    ) { [weak self] in
+      guard let self, token == self.generation else { return }
+      self.shapeAnimator.stop()
+      self.phase = self.phase.afterAnimation
+    }
   }
 
   func toggle() {
-    if isVisible { hide() } else { show() }
+    if phase.afterPress == .opening { show() } else { hide() }
   }
 }
