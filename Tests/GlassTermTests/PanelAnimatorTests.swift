@@ -95,19 +95,23 @@ struct PanelAnimatorTests {
 
   // MARK: The shape's track
 
+  /// What macOS 27 reads from the panel with the Dock hidden: the bottom-left corner, by the
+  /// rounded display corner, is the larger one.
+  private let radii = CornerRadii(topLeft: 16, topRight: 16, bottomLeft: 27.13, bottomRight: 16)
+
   private func track(_ kind: AnimationKind) -> ShapeTrack? {
     PanelAnimator.track(
-      kind: kind, cutout: cutout, panelFrame: panel, panelCornerRadius: 16, screenFrame: screen)
+      kind: kind, cutout: cutout, panelFrame: panel, panelCornerRadii: radii, screenFrame: screen)
   }
 
   @Test func theMorphStartsAsABlackPillAtTheCutoutAndEndsAsThePanelsGlass() throws {
     let morph = try #require(track(.morph))
     #expect(morph.start.rect == cutout)
-    #expect(morph.start.cornerRadius == cutout.height / 2)  // a pill
+    #expect(morph.start.cornerRadii == CornerRadii(cutout.height / 2))  // a pill
     #expect(morph.start.blackOpacity == 1)
     #expect(morph.start.glassOpacity == 0)
     #expect(morph.end.rect == panel)
-    #expect(morph.end.cornerRadius == 16)
+    #expect(morph.end.cornerRadii == radii)
     #expect(morph.end.blackOpacity == 0)
     #expect(morph.end.glassOpacity == 1)
   }
@@ -129,7 +133,10 @@ struct PanelAnimatorTests {
       #expect(state.rect.height >= previous.rect.height)
       #expect(state.rect.minX <= previous.rect.minX)  // the pill grows to the left...
       #expect(state.rect.minY <= previous.rect.minY)  // ...and down, towards the panel
-      #expect(state.cornerRadius <= previous.cornerRadius)  // 20 down to 16
+      #expect(state.cornerRadii.topLeft <= previous.cornerRadii.topLeft)  // 20 down to 16
+      #expect(state.cornerRadii.topRight <= previous.cornerRadii.topRight)
+      #expect(state.cornerRadii.bottomLeft >= previous.cornerRadii.bottomLeft)  // 20 up to 27.13
+      #expect(state.cornerRadii.bottomRight <= previous.cornerRadii.bottomRight)
       #expect(state.blackOpacity <= previous.blackOpacity)
       #expect(state.glassOpacity >= previous.glassOpacity)
       previous = state
@@ -141,7 +148,7 @@ struct PanelAnimatorTests {
     let past = morph.state(at: 1.1)
     #expect(past.blackOpacity == 0)
     #expect(past.glassOpacity == 1)
-    #expect(past.cornerRadius >= 0)
+    #expect(past.cornerRadii.topLeft >= 0 && past.cornerRadii.bottomRight >= 0)
     let before = morph.state(at: -0.1)
     #expect(before.blackOpacity == 1)
     #expect(before.glassOpacity == 0)
@@ -152,7 +159,7 @@ struct PanelAnimatorTests {
     #expect(slide.start.rect.maxX == screen.minX)
     #expect(slide.start.rect.minY == panel.minY)
     #expect(slide.start.rect.size == panel.size)
-    #expect(slide.start.cornerRadius == 16)
+    #expect(slide.start.cornerRadii == radii)
     #expect(slide.start.blackOpacity == 0)
     #expect(slide.start.glassOpacity == 0)
     #expect(slide.end.rect == panel)
@@ -170,8 +177,36 @@ struct PanelAnimatorTests {
     #expect(track(.none) == nil)
     #expect(
       PanelAnimator.track(
-        kind: .morph, cutout: nil, panelFrame: panel, panelCornerRadius: 16, screenFrame: screen)
+        kind: .morph, cutout: nil, panelFrame: panel, panelCornerRadii: radii, screenFrame: screen)
         == nil)
+  }
+
+  // MARK: Corners
+
+  @Test func theLargestRadiusIsTheLargestOfTheFour() {
+    #expect(radii.largest == 27.13)
+    #expect(CornerRadii(16).largest == 16)
+  }
+
+  @Test func theCornerPathHasTheRectsBoundsAndRoundsEachCorner() {
+    let rect = CGRect(x: 0, y: 0, width: 200, height: 100)
+    let path = radii.path(in: rect)
+    #expect(path.boundingBox == rect)
+    #expect(path.contains(CGPoint(x: 100, y: 50)))
+    // The bottom-left corner is rounded by 27.13 pt, the top-left one by 16 pt: a point 5 pt in
+    // from each corner is outside the first and inside the second... at 16 pt the arc passes
+    // 4.7 pt in along the diagonal, so (5, 95) is in, and (5, 5) is out.
+    #expect(!path.contains(CGPoint(x: 5, y: 5)))
+    #expect(path.contains(CGPoint(x: 5, y: 95)))
+  }
+
+  @Test func aRadiusNeverExceedsHalfTheShorterSide() {
+    // The cutout pill: 59 x 40 with radii of 20 is a capsule, whose bounds are the rect's.
+    let rect = CGRect(x: 0, y: 0, width: 59, height: 40)
+    let capsule = CornerRadii(40).path(in: rect)  // asked for more than half: clamped to 20
+    #expect(capsule.boundingBox == rect)
+    #expect(capsule.contains(CGPoint(x: 29.5, y: 20)))
+    #expect(!capsule.contains(CGPoint(x: 1, y: 1)))
   }
 
   // MARK: The spring
@@ -258,13 +293,13 @@ struct PanelAnimatorTests {
     animator.apply(t: 0)
     #expect(animator.glass.frame == cutout)
     #expect(animator.black.frame == cutout)
-    #expect(animator.glass.cornerRadius == cutout.height / 2)
+    #expect(animator.glass.radii == CornerRadii(cutout.height / 2))
     #expect(animator.black.alphaValue == 1)
     #expect(animator.glass.alphaValue == 0)
 
     animator.apply(t: 1)
     #expect(animator.glass.frame == panel)
-    #expect(animator.glass.cornerRadius == 16)
+    #expect(animator.glass.radii == radii)
     #expect(animator.black.alphaValue == 0)
     #expect(animator.glass.alphaValue == 1)
     #expect(animator.progress == 1)
@@ -277,8 +312,8 @@ struct PanelAnimatorTests {
     let panelThere = NSRect(x: 1520, y: 8, width: 700, height: 1000)
     let track = try #require(
       PanelAnimator.track(
-        kind: .fade, cutout: nil, panelFrame: panelThere, panelCornerRadius: 16, screenFrame: offset
-      )
+        kind: .fade, cutout: nil, panelFrame: panelThere, panelCornerRadii: CornerRadii(16),
+        screenFrame: offset)
     )
     animator.configure(track: track, screenFrame: offset)
     animator.apply(t: 1)

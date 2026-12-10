@@ -198,8 +198,7 @@ final class TerminalPanel: NSPanel {
     guard
       let track = PanelAnimator.track(
         kind: kind, cutout: cutout, panelFrame: frame,
-        panelCornerRadius: Config.cornerRadiusOverride ?? Config.fallbackCornerRadius,
-        screenFrame: screen.frame)
+        panelCornerRadii: cornerRadii, screenFrame: screen.frame)
     else {
       shapeAnimator.stop()
       shown = nil
@@ -219,13 +218,28 @@ final class TerminalPanel: NSPanel {
     ) { [weak self] in self?.finishShow(token) }
   }
 
-  /// The shape arrived: the real panel fades in over it, then the shape window goes.
+  /// The radius of each corner of the panel, read from the panel once it is positioned: on
+  /// macOS 27 they differ (the corner by a rounded display corner is larger), before that they
+  /// are the uniform radius of `Config`.
+  var cornerRadii: CornerRadii {
+    if #available(macOS 27, *), let radii = contentView?.effectiveCornerRadii {
+      return CornerRadii(
+        topLeft: radii.topLeft, topRight: radii.topRight, bottomLeft: radii.bottomLeft,
+        bottomRight: radii.bottomRight)
+    }
+    return CornerRadii(Config.cornerRadiusOverride ?? Config.fallbackCornerRadius)
+  }
+
+  /// The shape arrived: a cross-dissolve hands over to the real panel. The shape window fades
+  /// out as the panel fades in, over the same time: it sits above the panel, and its glass shows
+  /// what is behind it, so taking it away at once would make the text pop in.
   private func finishShow(_ token: Int) {
     guard token == generation else { return }
     NSAnimationContext.runAnimationGroup(
       { context in
         context.duration = Config.fallbackAnimationDuration
         self.animator().alphaValue = 1
+        self.shapeAnimator.shapeWindow?.animator().alphaValue = 0
       },
       completionHandler: { [weak self] in
         Task { @MainActor in

@@ -36,10 +36,63 @@ enum PanelPhase: Equatable {
   }
 }
 
+/// The radius of each of the four corners of a shape.
+struct CornerRadii: Equatable {
+  var topLeft: CGFloat
+  var topRight: CGFloat
+  var bottomLeft: CGFloat
+  var bottomRight: CGFloat
+
+  /// The same radius on every corner.
+  init(_ radius: CGFloat) {
+    self.init(topLeft: radius, topRight: radius, bottomLeft: radius, bottomRight: radius)
+  }
+
+  init(topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) {
+    self.topLeft = topLeft
+    self.topRight = topRight
+    self.bottomLeft = bottomLeft
+    self.bottomRight = bottomRight
+  }
+
+  /// The largest of the four.
+  var largest: CGFloat { max(max(topLeft, topRight), max(bottomLeft, bottomRight)) }
+
+  /// The path of a rectangle with these corners, in a layer's coordinates (origin at the bottom
+  /// left, as AppKit's layers have it). A radius never exceeds half the shorter side.
+  func path(in rect: CGRect) -> CGPath {
+    let limit = min(rect.width, rect.height) / 2
+    let tl = min(topLeft, limit)
+    let tr = min(topRight, limit)
+    let bl = min(bottomLeft, limit)
+    let br = min(bottomRight, limit)
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: rect.minX + bl, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.maxX - br, y: rect.minY))
+    path.addArc(
+      tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+      tangent2End: CGPoint(x: rect.maxX, y: rect.minY + br), radius: br)
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - tr))
+    path.addArc(
+      tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
+      tangent2End: CGPoint(x: rect.maxX - tr, y: rect.maxY), radius: tr)
+    path.addLine(to: CGPoint(x: rect.minX + tl, y: rect.maxY))
+    path.addArc(
+      tangent1End: CGPoint(x: rect.minX, y: rect.maxY),
+      tangent2End: CGPoint(x: rect.minX, y: rect.maxY - tl), radius: tl)
+    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + bl))
+    path.addArc(
+      tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+      tangent2End: CGPoint(x: rect.minX + bl, y: rect.minY), radius: bl)
+    path.closeSubpath()
+    return path
+  }
+}
+
 /// One frame of the shape that the animation draws.
 struct ShapeState: Equatable {
   var rect: NSRect
-  var cornerRadius: CGFloat
+  var cornerRadii: CornerRadii
   /// 1 is a solid black shape, 0 is none.
   var blackOpacity: CGFloat
   /// 1 is the Liquid Glass of the panel, 0 is none.
@@ -53,7 +106,7 @@ struct ShapeTrack: Equatable {
 
   /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic. A spring
   /// can overshoot `t` a little past 1: the rectangle then goes a little past the panel, while
-  /// the opacities stay within 0...1 and the radius within 0...
+  /// the opacities stay within 0...1 and the radii within 0...
   func state(at t: CGFloat) -> ShapeState {
     func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a * (1 - t) + b * t }
     return ShapeState(
@@ -61,7 +114,11 @@ struct ShapeTrack: Equatable {
         x: mix(start.rect.minX, end.rect.minX), y: mix(start.rect.minY, end.rect.minY),
         width: mix(start.rect.width, end.rect.width),
         height: mix(start.rect.height, end.rect.height)),
-      cornerRadius: max(0, mix(start.cornerRadius, end.cornerRadius)),
+      cornerRadii: CornerRadii(
+        topLeft: max(0, mix(start.cornerRadii.topLeft, end.cornerRadii.topLeft)),
+        topRight: max(0, mix(start.cornerRadii.topRight, end.cornerRadii.topRight)),
+        bottomLeft: max(0, mix(start.cornerRadii.bottomLeft, end.cornerRadii.bottomLeft)),
+        bottomRight: max(0, mix(start.cornerRadii.bottomRight, end.cornerRadii.bottomRight))),
       blackOpacity: min(1, max(0, mix(start.blackOpacity, end.blackOpacity))),
       glassOpacity: min(1, max(0, mix(start.glassOpacity, end.glassOpacity))))
   }
@@ -121,19 +178,21 @@ final class PanelAnimator {
 
   /// The shape's first and last state for `kind`: `nil` for `.none`, and for a `.morph` with no
   /// cutout. The morph starts as a black pill (a radius of half its height) at the cutout, and ends
-  /// as the panel's glass. The slide starts just off the left edge of the screen.
+  /// as the panel's glass, with the panel's own four radii. The slide starts just off the left edge
+  /// of the screen.
   nonisolated static func track(
-    kind: AnimationKind, cutout: NSRect?, panelFrame: NSRect, panelCornerRadius: CGFloat,
+    kind: AnimationKind, cutout: NSRect?, panelFrame: NSRect, panelCornerRadii: CornerRadii,
     screenFrame: NSRect
   ) -> ShapeTrack? {
     let end = ShapeState(
-      rect: panelFrame, cornerRadius: panelCornerRadius, blackOpacity: 0, glassOpacity: 1)
+      rect: panelFrame, cornerRadii: panelCornerRadii, blackOpacity: 0, glassOpacity: 1)
     switch kind {
     case .morph:
       guard let cutout else { return nil }
       return ShapeTrack(
         start: ShapeState(
-          rect: cutout, cornerRadius: cutout.height / 2, blackOpacity: 1, glassOpacity: 0),
+          rect: cutout, cornerRadii: CornerRadii(cutout.height / 2), blackOpacity: 1,
+          glassOpacity: 0),
         end: end)
     case .slideFade:
       var start = end
@@ -157,20 +216,42 @@ final class PanelAnimator {
     override var canBecomeMain: Bool { false }
   }
 
-  /// The glass shape of the animation: a real `NSGlassEffectView`, like the panel's background.
-  let glass: NSGlassEffectView = {
-    let view = NSGlassEffectView(frame: .zero)
+  /// The glass shape of the animation: a real `NSGlassEffectView`, like the panel's background,
+  /// with a radius for each corner (one uniform radius, the largest, before macOS 27).
+  final class ShapeGlass: NSGlassEffectView {
+    var radii = CornerRadii(0) {
+      didSet {
+        guard radii != oldValue else { return }
+        if #available(macOS 27, *) {
+          invalidateCornerConfiguration()
+        } else {
+          cornerRadius = radii.largest
+        }
+      }
+    }
+
+    @available(macOS 27, *)
+    override var cornerConfiguration: NSViewCornerConfiguration? {
+      .corners(
+        topLeftRadius: .fixed(radii.topLeft), topRightRadius: .fixed(radii.topRight),
+        bottomLeftRadius: .fixed(radii.bottomLeft), bottomRightRadius: .fixed(radii.bottomRight))
+    }
+  }
+
+  let glass: ShapeGlass = {
+    let view = ShapeGlass(frame: .zero)
     view.style = Config.glassStyle
     view.tintColor = Config.glassTint
     return view
   }()
 
-  /// The black shape, under the glass.
+  /// The black shape, under the glass: a layer with a path mask, since a layer's own corner
+  /// radius is the same on every corner.
   let black: NSView = {
     let view = NSView(frame: .zero)
     view.wantsLayer = true
     view.layer?.backgroundColor = NSColor.black.cgColor
-    view.layer?.cornerCurve = .continuous
+    view.layer?.mask = CAShapeLayer()
     return view
   }()
 
@@ -200,6 +281,7 @@ final class PanelAnimator {
     let window = self.window ?? makeWindow()
     self.window = window
     window.setFrame(screenFrame, display: false)
+    resetAlpha()
   }
 
   /// Puts the shape window up on `screenFrame` at `t`, above the main menu, and draws the shape.
@@ -242,10 +324,11 @@ final class PanelAnimator {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     black.frame = rect
-    black.layer?.cornerRadius = state.cornerRadius
+    (black.layer?.mask as? CAShapeLayer)?.path = state.cornerRadii.path(
+      in: CGRect(origin: .zero, size: rect.size))
     black.alphaValue = state.blackOpacity
     glass.frame = rect
-    glass.cornerRadius = state.cornerRadius
+    glass.radii = state.cornerRadii
     glass.alphaValue = state.glassOpacity
     CATransaction.commit()
   }
@@ -286,9 +369,20 @@ final class PanelAnimator {
     completion = nil
   }
 
+  /// Puts the shape window back to fully opaque, over a hand-off fade that may still be running.
+  func resetAlpha() {
+    guard let window else { return }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      window.animator().alphaValue = 1
+    }
+    window.alphaValue = 1
+  }
+
   /// Stops any play and takes the shape window away. The window is kept for the next time.
   func stop() {
     cancelClock()
     window?.orderOut(nil)
+    resetAlpha()
   }
 }
