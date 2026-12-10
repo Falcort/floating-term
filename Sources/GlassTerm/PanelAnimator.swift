@@ -1,0 +1,294 @@
+import AppKit
+import QuartzCore
+
+/// How the panel shows and hides.
+enum AnimationKind: Equatable {
+  /// A black pill grows out of the camera cutout into the panel, turning into glass.
+  case morph
+  /// A glass shape slides in from the left edge of the screen while it fades in.
+  case slideFade
+  /// The glass shape fades in place.
+  case fade
+  /// No animation: the panel just appears.
+  case none
+}
+
+/// Where showing and hiding stands, so that Cmd+` pressed during an animation always ends in a
+/// consistent state.
+enum PanelPhase: Equatable {
+  case hidden, opening, open, closing
+
+  /// What a Cmd+` press leads to: what is open or opening closes, what is hidden or closing opens.
+  var afterPress: PanelPhase {
+    switch self {
+    case .hidden, .closing: .opening
+    case .open, .opening: .closing
+    }
+  }
+
+  /// The animation of this phase ended.
+  var afterAnimation: PanelPhase {
+    switch self {
+    case .opening: .open
+    case .closing: .hidden
+    case .hidden, .open: self
+    }
+  }
+}
+
+/// One frame of the shape that the animation draws.
+struct ShapeState: Equatable {
+  var rect: NSRect
+  var cornerRadius: CGFloat
+  /// 1 is a solid black shape, 0 is none.
+  var blackOpacity: CGFloat
+  /// 1 is the Liquid Glass of the panel, 0 is none.
+  var glassOpacity: CGFloat
+}
+
+/// The shape between its first and its last state, for a progress `t` from 0 to 1.
+struct ShapeTrack: Equatable {
+  let start: ShapeState
+  let end: ShapeState
+
+  /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic. A spring
+  /// can overshoot `t` a little past 1: the rectangle then goes a little past the panel, while
+  /// the opacities stay within 0...1 and the radius within 0...
+  func state(at t: CGFloat) -> ShapeState {
+    func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a * (1 - t) + b * t }
+    return ShapeState(
+      rect: NSRect(
+        x: mix(start.rect.minX, end.rect.minX), y: mix(start.rect.minY, end.rect.minY),
+        width: mix(start.rect.width, end.rect.width),
+        height: mix(start.rect.height, end.rect.height)),
+      cornerRadius: max(0, mix(start.cornerRadius, end.cornerRadius)),
+      blackOpacity: min(1, max(0, mix(start.blackOpacity, end.blackOpacity))),
+      glassOpacity: min(1, max(0, mix(start.glassOpacity, end.glassOpacity))))
+  }
+}
+
+/// A spring that settles at 1 (see `progress`).
+enum Spring {
+  /// How much the spring is damped: below 1 it overshoots a little before it settles.
+  static let damping = 0.75
+  /// Natural frequency, in radians per duration: high enough to be at rest by the end.
+  static let frequency = 14.0
+
+  /// The spring's position at `u`, the fraction of the duration that has passed (0...1). Exactly 0
+  /// at 0 and exactly 1 from 1 on, with a small overshoot in between.
+  static func progress(_ u: Double) -> Double {
+    if u <= 0 { return 0 }
+    if u >= 1 { return 1 }
+    let zeta = damping
+    let damped = frequency * (1 - zeta * zeta).squareRoot()
+    let decay = exp(-zeta * frequency * u)
+    return 1 - decay * (cos(damped * u) + zeta / (1 - zeta * zeta).squareRoot() * sin(damped * u))
+  }
+}
+
+/// Draws the animation of the panel showing and hiding. The real panel keeps its final frame the
+/// whole time (the terminal never reflows): a separate, click-through window covering the screen
+/// draws a shape that goes between its start and the panel, and the panel fades in over it.
+@MainActor
+final class PanelAnimator {
+  // MARK: Pure decisions
+
+  /// The camera cutout, from the two areas either side of it (`NSScreen.auxiliaryTopLeftArea` and
+  /// `auxiliaryTopRightArea`, in the same coordinates as `screenFrame`): the gap between them, as
+  /// high as they are, at the top of the screen. `nil` with no such areas, or no gap.
+  nonisolated static func cutoutRect(
+    auxiliaryTopLeft: NSRect?, auxiliaryTopRight: NSRect?, screenFrame: NSRect
+  ) -> NSRect? {
+    guard let left = auxiliaryTopLeft, let right = auxiliaryTopRight,
+      right.minX > left.maxX
+    else { return nil }
+    let height = max(left.height, right.height)
+    guard height > 0 else { return nil }
+    return NSRect(
+      x: left.maxX, y: screenFrame.maxY - height, width: right.minX - left.maxX, height: height)
+  }
+
+  /// Which animation to use. Reduce Motion gives a fade, even with a cutout. A duration of 0 means
+  /// no animation: `duration` is the camera morph's, `fallbackDuration` the slide and the fades'.
+  nonisolated static func animationKind(
+    cutout: NSRect?, reduceMotion: Bool, cameraEnabled: Bool, duration: Double,
+    fallbackDuration: Double
+  ) -> AnimationKind {
+    if reduceMotion { return fallbackDuration > 0 ? .fade : .none }
+    if cutout != nil && cameraEnabled { return duration > 0 ? .morph : .none }
+    return fallbackDuration > 0 ? .slideFade : .none
+  }
+
+  /// The shape's first and last state for `kind`: `nil` for `.none`, and for a `.morph` with no
+  /// cutout. The morph starts as a black pill (a radius of half its height) at the cutout, and ends
+  /// as the panel's glass. The slide starts just off the left edge of the screen.
+  nonisolated static func track(
+    kind: AnimationKind, cutout: NSRect?, panelFrame: NSRect, panelCornerRadius: CGFloat,
+    screenFrame: NSRect
+  ) -> ShapeTrack? {
+    let end = ShapeState(
+      rect: panelFrame, cornerRadius: panelCornerRadius, blackOpacity: 0, glassOpacity: 1)
+    switch kind {
+    case .morph:
+      guard let cutout else { return nil }
+      return ShapeTrack(
+        start: ShapeState(
+          rect: cutout, cornerRadius: cutout.height / 2, blackOpacity: 1, glassOpacity: 0),
+        end: end)
+    case .slideFade:
+      var start = end
+      start.rect.origin.x = screenFrame.minX - panelFrame.width
+      start.glassOpacity = 0
+      return ShapeTrack(start: start, end: end)
+    case .fade:
+      var start = end
+      start.glassOpacity = 0
+      return ShapeTrack(start: start, end: end)
+    case .none:
+      return nil
+    }
+  }
+
+  // MARK: The helper window
+
+  /// A window that never takes the keyboard, a click or a place in the window cycle.
+  final class ShapeWindow: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+  }
+
+  /// The glass shape of the animation: a real `NSGlassEffectView`, like the panel's background.
+  let glass: NSGlassEffectView = {
+    let view = NSGlassEffectView(frame: .zero)
+    view.style = Config.glassStyle
+    view.tintColor = Config.glassTint
+    return view
+  }()
+
+  /// The black shape, under the glass.
+  let black: NSView = {
+    let view = NSView(frame: .zero)
+    view.wantsLayer = true
+    view.layer?.backgroundColor = NSColor.black.cgColor
+    view.layer?.cornerCurve = .continuous
+    return view
+  }()
+
+  private var window: ShapeWindow?
+  private var screenFrame = NSRect.zero
+  private var track: ShapeTrack?
+  private var link: CADisplayLink?
+
+  /// Where the shape is on its track, from 0 (the start) to 1 (the panel). A spring can pass 1 a
+  /// little while it plays; this is the value it settles at.
+  private(set) var progress: Double = 0
+
+  /// The window that draws the shape, for tests: `nil` while it is not up.
+  var shapeWindow: NSWindow? { window }
+
+  // The first frame of a play, its range and its clock.
+  private var from = 0.0
+  private var to = 1.0
+  private var startTime = 0.0
+  private var duration = 0.0
+  private var completion: (@MainActor () -> Void)?
+
+  /// Prepares the shape window for `screenFrame` and `track` without showing it.
+  func configure(track: ShapeTrack, screenFrame: NSRect) {
+    self.track = track
+    self.screenFrame = screenFrame
+    let window = self.window ?? makeWindow()
+    self.window = window
+    window.setFrame(screenFrame, display: false)
+  }
+
+  /// Puts the shape window up on `screenFrame` at `t`, above the main menu, and draws the shape.
+  /// The window is click-through, never key, on every Space and over full-screen apps, like the
+  /// panel. It does not activate the app.
+  func present(track: ShapeTrack, screenFrame: NSRect, at t: Double) {
+    configure(track: track, screenFrame: screenFrame)
+    window?.orderFrontRegardless()
+    apply(t: t)
+  }
+
+  func makeWindow() -> ShapeWindow {
+    let window = ShapeWindow(
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+      defer: false)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = false
+    window.ignoresMouseEvents = true
+    window.hidesOnDeactivate = false
+    window.isReleasedWhenClosed = false
+    // `.statusBar` is above the main menu: the shape starts in the menu bar, at the camera.
+    window.level = .statusBar
+    window.collectionBehavior = [
+      .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary,
+    ]
+    let content = NSView(frame: .zero)
+    content.addSubview(black)
+    content.addSubview(glass)
+    window.contentView = content
+    return window
+  }
+
+  /// Draws the shape at `t` (it can pass 1 a little, with a spring).
+  func apply(t: Double) {
+    guard let track else { return }
+    progress = min(max(t, 0), 1)
+    let state = track.state(at: CGFloat(t))
+    let rect = state.rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    black.frame = rect
+    black.layer?.cornerRadius = state.cornerRadius
+    black.alphaValue = state.blackOpacity
+    glass.frame = rect
+    glass.cornerRadius = state.cornerRadius
+    glass.alphaValue = state.glassOpacity
+    CATransaction.commit()
+  }
+
+  /// Plays the shape from where it is (`from`) to `to`, with a spring that takes `duration`
+  /// seconds for the whole way and proportionally less for a part of it, then calls `completion`.
+  /// A new play replaces the one running: its completion is never called.
+  func play(
+    track: ShapeTrack, screenFrame: NSRect, from: Double, to: Double, duration: Double,
+    completion: @escaping @MainActor () -> Void
+  ) {
+    cancelClock()
+    present(track: track, screenFrame: screenFrame, at: from)
+    self.from = from
+    self.to = to
+    self.duration = max(duration * abs(to - from), 0.001)
+    self.completion = completion
+    startTime = CACurrentMediaTime()
+    guard let content = window?.contentView else { return }
+    let link = content.displayLink(target: self, selector: #selector(step(_:)))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  @objc private func step(_ link: CADisplayLink) {
+    let u = (CACurrentMediaTime() - startTime) / duration
+    apply(t: from + (to - from) * Spring.progress(u))
+    guard u >= 1 else { return }
+    let done = completion
+    cancelClock()
+    apply(t: to)
+    done?()
+  }
+
+  private func cancelClock() {
+    link?.invalidate()
+    link = nil
+    completion = nil
+  }
+
+  /// Stops any play and takes the shape window away. The window is kept for the next time.
+  func stop() {
+    cancelClock()
+    window?.orderOut(nil)
+  }
+}

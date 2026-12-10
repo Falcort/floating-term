@@ -41,6 +41,19 @@ enum Config {
   /// Largest terminal font size in points that Cmd+Plus reaches.
   static let maxFontSize: CGFloat = 28
 
+  /// Seconds the camera morph takes: a black pill grows out of the camera cutout into the panel,
+  /// and back into it on hide. 0 means no animation at all.
+  static let animationDuration = 0.35
+
+  /// Seconds of the slide and fade on a display with no camera cutout, and of the plain fade with
+  /// Reduce Motion on. It is also how long the terminal text takes to fade in at the end of the
+  /// morph. 0 means none of them.
+  static let fallbackAnimationDuration = 0.15
+
+  /// `true` morphs out of the camera cutout where the display has one. `false` always uses the
+  /// fallback (slide and fade).
+  static let cameraAnimationEnabled = true
+
   /// Inner margin in points between the glass edge and the terminal text.
   static let terminalPadding: CGFloat = 10
 
