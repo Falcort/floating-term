@@ -31,6 +31,16 @@ enum Config {
   /// Size of the terminal font in points.
   static let fontSize: CGFloat = 13
 
+  /// Points that Cmd+Plus and Cmd+Minus add to or take off the terminal font size. The size is
+  /// not saved: each launch starts again at `fontSize`.
+  static let fontSizeStep: CGFloat = 1
+
+  /// Smallest terminal font size in points that Cmd+Minus reaches.
+  static let minFontSize: CGFloat = 9
+
+  /// Largest terminal font size in points that Cmd+Plus reaches.
+  static let maxFontSize: CGFloat = 28
+
   /// Inner margin in points between the glass edge and the terminal text.
   static let terminalPadding: CGFloat = 10
 
