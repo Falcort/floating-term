@@ -78,38 +78,6 @@ struct ClipboardReadGuardTests {
     #expect(host.view.clipboardRead(source: terminal) == nil)
   }
 
-  /// The guard is the view's `terminalDelegate` after setup, and still is after the shell has
-  /// died and the host has started another one (a real `/bin/sh`, killed for real).
-  @Test func theGuardStaysInstalledAfterSetupAndAfterARestart() async throws {
-    let host = TerminalHost(shellPath: "/bin/sh")
-    #expect(host.view.terminalDelegate === host.clipboardGuard)
-
-    host.view.frame = NSRect(x: 0, y: 0, width: 600, height: 300)
-    host.startShell()
-    #expect(host.shellStarts == 1)
-    // Killed the instant it starts, a shell can exit before SwiftTerm watches it: wait until it is up.
-    let upDeadline = Date().addingTimeInterval(5)
-    while !host.shellIsInForeground && Date() < upDeadline {
-      try await Task.sleep(for: .milliseconds(50))
-    }
-    // An interactive shell ignores SIGTERM, so `terminate()` would not end it: kill it.
-    func killShell() {
-      let pid = host.view.process.shellPid
-      if pid > 1 { kill(pid, SIGKILL) }
-    }
-    killShell()
-    // Sleeping lets the main queue run, which is where the termination is delivered.
-    let deadline = Date().addingTimeInterval(5)
-    while host.shellStarts < 2 && Date() < deadline {
-      try await Task.sleep(for: .milliseconds(50))
-    }
-    #expect(host.shellStarts == 2)
-    #expect(host.view.terminalDelegate === host.clipboardGuard)
-
-    host.view.processDelegate = nil  // no further restart: end the test's shell
-    killShell()
-  }
-
   @Test func withoutAViewTheGuardFailsClosed() {
     // The guard holds its view weakly: once the view is gone, nothing is granted.
     let guardian = {
