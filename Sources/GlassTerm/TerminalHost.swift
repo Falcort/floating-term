@@ -81,6 +81,73 @@ final class TerminalHost: NSObject, LocalProcessTerminalViewDelegate {
       currentDirectory: NSHomeDirectory())
   }
 
+  // MARK: Standard shortcuts (the panel calls these)
+
+  /// Copies the selection to the clipboard. Without a selection it does nothing: SwiftTerm's own
+  /// `copy` would replace the clipboard with an empty text. Returns whether it copied.
+  @discardableResult
+  func copySelection() -> Bool {
+    guard view.selectionActive else { return false }
+    view.copy(self)
+    return true
+  }
+
+  /// Pastes the clipboard, as bracketed paste when the shell asked for it. This is the only place
+  /// the clipboard is read, and only on the user's own key press.
+  func paste() {
+    view.paste(self)
+  }
+
+  func selectAll() {
+    view.selectAll(self)
+  }
+
+  /// A step of Cmd+K.
+  enum ClearStep: Equatable {
+    case clearScrollback, redrawPrompt
+  }
+
+  /// What Cmd+K does. The scrollback always goes. Ctrl+L, which makes the shell clear the screen
+  /// and redraw its prompt, is sent only when the shell owns the terminal: for vim, `ssh` or a
+  /// REPL it would be typed input. `nonisolated`: it is pure.
+  nonisolated static func clearSteps(shellInForeground: Bool) -> [ClearStep] {
+    shellInForeground ? [.clearScrollback, .redrawPrompt] : [.clearScrollback]
+  }
+
+  /// Whether the shell owns the terminal, which is to say it is at its prompt: the foreground
+  /// process group of the pseudo-terminal is the shell's own. A program the shell started (vim,
+  /// `ssh`, `sleep`) is a group of its own. False when no shell is running.
+  var shellIsInForeground: Bool {
+    guard let process = view.process else { return false }
+    let pid = process.shellPid
+    guard process.running, pid > 1 else { return false }
+    return tcgetpgrp(process.childfd) == pid
+  }
+
+  /// Clears the scrollback, and has the shell clear the screen when it is at its prompt (see
+  /// `clearSteps`). The view's `clearScrollback()` leaves the visible screen alone.
+  func clear() {
+    for step in Self.clearSteps(shellInForeground: shellIsInForeground) {
+      switch step {
+      case .clearScrollback: view.clearScrollback()
+      case .redrawPrompt: view.send([0x0C])
+      }
+    }
+  }
+
+  /// Grows or shrinks the font by `step` points, within `Config.minFontSize`...`maxFontSize`.
+  /// The view then reflows and tells the shell its new rows and columns. Returns whether the size
+  /// changed: at a limit it does not, so that the selection stays.
+  @discardableResult
+  func changeFontSize(by step: CGFloat) -> Bool {
+    let current = view.font.pointSize
+    let size = Shortcut.fontSize(
+      current, step: step, min: Config.minFontSize, max: Config.maxFontSize)
+    guard size != current else { return false }
+    view.font = view.font.withSize(size)
+    return true
+  }
+
   // MARK: LocalProcessTerminalViewDelegate
 
   /// When the shell exits, a new one replaces it in the same view. Unless it keeps exiting right

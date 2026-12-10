@@ -10,12 +10,15 @@ final class TerminalPanel: NSPanel {
   let terminalHost = TerminalHost()
 
   init() {
-    // Exactly these two bits: AppKit then creates no close, minimise or zoom button, so there
-    // is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable` would create all
-    // three.
+    // `.titled` and `.fullSizeContentView`: AppKit then creates no close, minimise or zoom
+    // button, so there is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable`
+    // would create all three. `.nonactivatingPanel` lets the panel take the keyboard without
+    // activating the app: the menu bar stays the previous app's, and hiding the panel leaves
+    // that app where it was. It must be in the mask given to `init`: a mask changed afterwards
+    // does not reach the window server's tags.
     super.init(
-      contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered,
-      defer: false)
+      contentRect: .zero, styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+      backing: .buffered, defer: false)
     titlebarAppearsTransparent = true
     titleVisibility = .hidden
     isMovable = false
@@ -43,6 +46,33 @@ final class TerminalPanel: NSPanel {
 
   /// Escape must reach the terminal (vim), never close the panel.
   override func cancelOperation(_ sender: Any?) {}
+
+  /// The standard shortcuts. The app has no main menu, so nothing else maps Cmd+C to a copy:
+  /// the panel handles the Command-only ones itself, and passes every other key on, so that the
+  /// terminal keeps its own handling (Option stays a plain modifier, Control+C reaches the shell).
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard event.type == .keyDown,
+      let shortcut = Shortcut.from(
+        characters: event.charactersIgnoringModifiers ?? "", modifiers: event.modifierFlags,
+        selectionActive: terminalHost.view.selectionActive)
+    else { return super.performKeyEquivalent(with: event) }
+    perform(shortcut)
+    return true
+  }
+
+  /// Does what `shortcut` stands for. `quit` is a parameter so that a test never ends the process.
+  func perform(_ shortcut: Shortcut, quit: () -> Void = { NSApp.terminate(nil) }) {
+    switch shortcut {
+    case .copy: terminalHost.copySelection()
+    case .paste: terminalHost.paste()
+    case .selectAll: terminalHost.selectAll()
+    case .clear: terminalHost.clear()
+    case .biggerFont: terminalHost.changeFontSize(by: Config.fontSizeStep)
+    case .smallerFont: terminalHost.changeFontSize(by: -Config.fontSizeStep)
+    case .quit: quit()  // Ends the shell too: quitting is not hiding.
+    case .nothing: break
+    }
+  }
 
   /// The panel frame for a screen's `visibleFrame`: the left `widthRatio` of it, full height,
   /// inset by `margin` on every side. `nonisolated`: it is pure, so it must not inherit
@@ -106,9 +136,9 @@ final class TerminalPanel: NSPanel {
   var startupMessage: String?
 
   /// Brings the panel up on the screen under the mouse: positions it (hidden), starts the shell
-  /// if it is not running yet, and shows the panel when `showing` is true. It neither activates
-  /// the app nor becomes key: keyboard focus is a later step, so the user still clicks in the
-  /// panel to type. With no screen it does nothing and does not crash.
+  /// if it is not running yet, and shows the panel when `showing` is true. Showing makes the
+  /// panel key with the terminal as first responder, so the user types right away, without
+  /// activating the app. With no screen it does nothing and does not crash.
   func prepare(showing: Bool) {
     let screen = screenUnderMouse()
     for action in Self.actions(
@@ -126,6 +156,8 @@ final class TerminalPanel: NSPanel {
         terminalHost.startShell()
       case .orderFront:
         orderFrontRegardless()
+        makeKey()
+        makeFirstResponder(terminalHost.view)
       }
     }
   }
