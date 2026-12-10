@@ -50,6 +50,11 @@ enum Config {
   /// morph. 0 means none of them.
   static let fallbackAnimationDuration = 0.15
 
+  /// Seconds an animation may run past its duration before it is finished by hand. The animation
+  /// is driven by the display link; if that never fires (a window on no screen, say), the real
+  /// panel would stay invisible but key, taking the keyboard. This margin bounds that.
+  static let animationWatchdogMargin = 0.5
+
   /// `true` morphs out of the camera cutout where the display has one. `false` always uses the
   /// fallback (slide and fade).
   static let cameraAnimationEnabled = true

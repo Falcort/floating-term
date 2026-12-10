@@ -3,6 +3,19 @@ import Testing
 
 @testable import GlassTerm
 
+/// A clock that the test winds by hand: it records what the animator schedules and runs it on demand.
+@MainActor
+private final class ManualClock {
+  var pending: [(delay: Double, action: @MainActor () -> Void)] = []
+
+  func schedule(_ delay: Double, _ action: @escaping @MainActor () -> Void) {
+    pending.append((delay, action))
+  }
+
+  /// Runs what was scheduled `index`-th.
+  func fire(_ index: Int) { pending[index].action() }
+}
+
 /// The pure decisions of the animation, and the shape window, which is built and drawn but never
 /// shown: nothing appears on screen.
 @MainActor
@@ -416,5 +429,77 @@ struct PanelAnimatorTests {
     animator.configure(track: track, screenFrame: offset)
     animator.apply(t: 1)
     #expect(animator.glass.frame == NSRect(x: 8, y: 8, width: 700, height: 1000))
+  }
+
+  // MARK: The watchdog
+
+  /// An animator on a manual clock, its shape window prepared but never shown. In a test no frame
+  /// ever comes from a display link, which is the case the watchdog is for.
+  private func animatorOnAManualClock() throws -> (PanelAnimator, ManualClock) {
+    _ = NSApplication.shared
+    let clock = ManualClock()
+    let animator = PanelAnimator(schedule: { delay, action in clock.schedule(delay, action) })
+    animator.configure(track: try #require(track(.morph)), screenFrame: screen)
+    return (animator, clock)
+  }
+
+  @Test func whenNoFrameComesTheWatchdogFinishesTheAnimationByHand() throws {
+    let (animator, clock) = try animatorOnAManualClock()
+    var finished = 0
+    animator.begin(from: 0, to: 1, duration: 0.35) { finished += 1 }
+
+    // One watchdog, set for the duration and the margin.
+    #expect(clock.pending.count == 1)
+    #expect(abs(clock.pending[0].delay - (0.35 + Config.animationWatchdogMargin)) < 1e-9)
+    #expect(finished == 0)
+
+    clock.fire(0)
+    #expect(finished == 1)  // handed over
+    #expect(animator.progress == 1)  // the shape at its last state
+    #expect(animator.glass.frame == panel)
+  }
+
+  @Test func theWatchdogOfAPartialPlayWaitsForThePartOfTheDurationThatPlays() throws {
+    let (animator, clock) = try animatorOnAManualClock()
+    animator.begin(from: 0.6, to: 0, duration: 0.35) {}  // a hide that starts at 60 %
+    #expect(abs(clock.pending[0].delay - (0.35 * 0.6 + Config.animationWatchdogMargin)) < 1e-9)
+  }
+
+  @Test func theWatchdogDoesNothingOnceTheAnimationHasFinished() throws {
+    let (animator, clock) = try animatorOnAManualClock()
+    var finished = 0
+    animator.begin(from: 1, to: 0, duration: 0.35) { finished += 1 }
+    animator.finish()  // a normal end, from the last frame
+    #expect(finished == 1)
+
+    clock.fire(0)  // the watchdog comes late: nothing more happens
+    #expect(finished == 1)
+  }
+
+  @Test func aNewerAnimationMakesAnOlderWatchdogDoNothing() throws {
+    let (animator, clock) = try animatorOnAManualClock()
+    var older = 0
+    var newer = 0
+    animator.begin(from: 0, to: 1, duration: 0.35) { older += 1 }
+    animator.begin(from: 1, to: 0, duration: 0.35) { newer += 1 }  // a press turned it around
+    #expect(clock.pending.count == 2)
+
+    clock.fire(0)  // the older watchdog: the newer play is the one running
+    #expect(older == 0)
+    #expect(newer == 0)
+
+    clock.fire(1)
+    #expect(newer == 1)
+    #expect(older == 0)  // the replaced animation never completes
+    #expect(animator.progress == 0)
+  }
+
+  @Test func stoppingTheAnimatorMakesTheWatchdogDoNothing() throws {
+    let (animator, clock) = try animatorOnAManualClock()
+    var finished = 0
+    animator.begin(from: 0, to: 1, duration: 0.35) { finished += 1 }
+    animator.stop()
+    clock.fire(0)
+    #expect(finished == 0)
   }
 }

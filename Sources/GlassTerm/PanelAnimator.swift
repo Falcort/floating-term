@@ -264,6 +264,27 @@ final class PanelAnimator {
     return view
   }()
 
+  /// Runs `action` after `delay` seconds. The watchdog's clock: a test passes its own.
+  typealias Scheduler =
+    @MainActor (_ delay: Double, _ action: @escaping @MainActor () -> Void) ->
+    Void
+
+  private let schedule: Scheduler
+
+  init(
+    schedule: @escaping Scheduler = { delay, action in
+      Task { @MainActor in
+        try? await Task.sleep(for: .seconds(delay))
+        action()
+      }
+    }
+  ) {
+    self.schedule = schedule
+  }
+
+  /// Counts the plays, so that the watchdog of an older one does nothing.
+  private var playToken = 0
+
   private var window: ShapeWindow?
   private var screenFrame = NSRect.zero
   private var track: ShapeTrack?
@@ -357,15 +378,31 @@ final class PanelAnimator {
   ) {
     cancelClock()
     present(track: track, screenFrame: screenFrame, at: from)
+    begin(from: from, to: to, duration: duration, completion: completion)
+  }
+
+  /// Starts the clock of a play on the prepared shape window, and the watchdog behind it. The
+  /// display link drives the frames; if it never fires, the watchdog finishes the play by hand
+  /// once its duration and `Config.animationWatchdogMargin` have passed.
+  func begin(
+    from: Double, to: Double, duration: Double, completion: @escaping @MainActor () -> Void
+  ) {
+    cancelClock()
+    playToken += 1
+    let token = playToken
     self.from = from
     self.to = to
     self.duration = max(duration * abs(to - from), 0.001)
     self.completion = completion
     startTime = nil  // the first callback of the display link sets it
-    guard let content = window?.contentView else { return }
-    let link = content.displayLink(target: self, selector: #selector(step(_:)))
-    link.add(to: .main, forMode: .common)
-    self.link = link
+    if let content = window?.contentView {
+      let link = content.displayLink(target: self, selector: #selector(step(_:)))
+      link.add(to: .main, forMode: .common)
+      self.link = link
+    }
+    schedule(self.duration + Config.animationWatchdogMargin) { [weak self] in
+      self?.watchdogFired(token)
+    }
   }
 
   @objc private func step(_ link: CADisplayLink) {
@@ -375,11 +412,21 @@ final class PanelAnimator {
     startTime = start
     let u = (link.timestamp - start) / duration
     apply(t: from + (to - from) * Spring.progress(u))
-    guard u >= 1 else { return }
+    if u >= 1 { finish() }
+  }
+
+  /// Ends the play: the shape at its last state, then the completion, once.
+  func finish() {
     let done = completion
     cancelClock()
     apply(t: to)
     done?()
+  }
+
+  /// No frame came in time: end the play by hand, unless it already ended or another replaced it.
+  private func watchdogFired(_ token: Int) {
+    guard token == playToken, completion != nil else { return }
+    finish()
   }
 
   private func cancelClock() {
