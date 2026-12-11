@@ -1,0 +1,4 @@
+{
+  "required_checks": [],
+  "version": { "file": "Resources/Info.plist", "pattern": "^\\s*<string>([0-9]+\\.[0-9]+\\.[0-9]+)</string>$" }
+}

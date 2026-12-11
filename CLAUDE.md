@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-The workflow (roles, flow, comments, pings, merge methods, messages to the user) comes from the `tsouquet-workflow` plugin, pinned in `.claude/settings.json`. This file holds only what is specific to floating-term.
+The workflow (roles, flow, comments, pings, merge methods, messages to the user) comes from the `tsouquet-workflow` plugin, enabled in `.claude/settings.json`, with its version pinned in the user's settings. This file holds only what is specific to floating-term.
 
 ## 1. Project
 
@@ -28,6 +28,7 @@ These are the checks that "every project check" refers to in the issue and PR te
 - Format uses the swift-format bundled with the toolchain, with its default configuration.
 - These checks apply from GlassTerm Step 1, when `Package.swift` exists. Before that, a PR states "not verifiable" for them.
 - A check with no Swift file to work on is not a pass: `swift format lint` exits 0 on empty or missing paths. Until `Sources/` holds Swift files, the checks are "not verifiable".
+- The tag check reads the version from `Resources/Info.plist` (`.github/tsouquet-kit.json`), so `CFBundleShortVersionString` must stay the first `x.y.z` string in that file, as a test guards.
 - Visual QA, on top of the shared rules:
   - **Device and size**: the MacBook Pro's built-in display (1512 × 993 pt), with the Dock hidden (the user's setting) and shown. The panel is 40% wide, at an 8 pt margin.
   - **App left running**: the dev leaves the app built from the PR branch running, for the user's User checks.

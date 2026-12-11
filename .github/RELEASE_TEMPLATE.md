@@ -167,7 +167,7 @@ _None._
 - 🏷️ Tag `x.y.z` → `<full commit sha>`, signed (GitHub: Verified).
 - 🔀 Release PR #<n>, merged into `master` with a merge commit.
 <!-- slot:release-checks -->
-- 🛡️ Tag check CI: not run: floating-term has no tag-check workflow yet. <!-- no tag-check workflow, or tags on a commit without it: "not run" and why -->
+- 🛡️ Tag check CI: [passed](<link to the tag-check run>) <!-- no tag-check workflow, or tags on a commit without it: "not run" and why -->
 - 🟢 CI: no CI, the project's checks (CLAUDE.md §2) were run locally. <!-- no CI yet: "no CI", and how the project's checks were run instead -->
 <!-- no CHANGELOG in floating-term: the "Full history" line is left out -->
 <!-- /slot:release-checks -->

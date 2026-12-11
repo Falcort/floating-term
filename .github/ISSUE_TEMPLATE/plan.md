@@ -9,6 +9,8 @@ labels: plan
 Workflow (shared by all TSOUQUET projects; source: tsouquet_claude):
 - The planner plans, the dev implements, the reviewer checks the implementation against this plan.
 - Only the planner writes and edits this issue.
+- The reviewer reads this plan ahead and posts any remark here as a [reviewer] comment.
+- The dev starts only on the planner's GO, a [planner] GO comment here. One PR at a time.
 - Dev question for the planner: comment here starting with [dev] and add the `question` label.
   The planner answers here starting with [planner] and removes the label. If the answer changes
   the plan, the planner edits this body and logs the change under "Revisions".
