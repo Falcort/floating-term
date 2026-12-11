@@ -25,8 +25,9 @@ the shell in it. Because the app is not notarized, you build it yourself; there 
 
 **The first launch adds GlassTerm to your login items**, once, so that it starts at login (see
 [Settings](#settings) to turn that off). It starts hidden: press Cmd+` to bring it up. If macOS asks
-for approval, or the item is missing, look under System Settings › General › Login Items &
-Extensions › Open at Login. If registering fails, the first panel shows one line with an error code.
+for approval, the first panel shows a line saying so: turn GlassTerm on under System Settings ›
+General › Login Items & Extensions › Open at Login. If registering fails, the first panel shows one
+line instead, with an error code or the status that macOS gave.
 
 ## Use
 
