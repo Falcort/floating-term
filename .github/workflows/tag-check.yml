@@ -1,0 +1,216 @@
+name: Tag check
+
+# Checks every release tag that is pushed. It never creates, moves or deletes a tag.
+# This file is shared by every project and copied by the kit's sync-templates.sh: never edit it in a project.
+#
+# WHY CI CHECKS AND DOES NOT CREATE
+#   Release tags are signed with the maintainer's own SSH key (the git config signs them automatically). A workflow
+#   that created the tag on GitHub could not sign it with that key. So the policy is:
+#     1. the release pull request (`develop` -> `master`) is merged by the maintainer;
+#     2. the planner then creates a SIGNED, annotated tag `x.y.z` locally, on the release merge commit of `master`,
+#        after the maintainer has validated it, and pushes it;
+#     3. this workflow reports on the pushed tag, so that a wrong, unsigned or misplaced tag shows up as a red run
+#        (see LIMITS below).
+#
+# WHY RELEASE PULL REQUESTS MUST USE "Create a merge commit" (NEVER SQUASH)
+#   Feature branches are squash-merged into `develop`: that is fine. The release pull request is the one merge that
+#   must NOT be squashed. A squash would replace every commit of `develop` by a single new commit on `master`, so the
+#   commits of `develop` would no longer be reachable from `master`. A merge commit keeps both parents: the tag, and
+#   every commit it contains, stays reachable from `master`.
+#
+# WHAT IS CHECKED (the job fails unless ALL of these hold; every check is reported in the job summary)
+#   1. the tag name is a semver version (x.y.z with an optional pre-release suffix). If not, nothing else is run;
+#   2. the tag is annotated (a lightweight tag cannot carry a signature): `git/ref/tags/<tag>` points to an object of
+#      type `tag`;
+#   3. GitHub reports the signature of that tag object as verified (`verification.verified`, with its `reason` shown
+#      in the summary). That needs the signing key to be registered on the maintainer's GitHub account as a *signing*
+#      key, and the tagger e-mail to be a verified e-mail of the account;
+#   4. the tagged commit is reachable from `master`: `compare/<commit>...master` says `ahead` or `identical`;
+#   5. the version at the tagged commit equals the tag name. Where the version is read is declared by the project in
+#      `.github/tsouquet-kit.json`, read AT THE TAGGED COMMIT, under the `version` key:
+#        - `null`: no version source is declared. That is reported as a warning and does not fail the job;
+#        - `{"file": "<path from the repository root>", "pattern": "<regex with exactly one capture group>"}`: the
+#          first line of that file, at the tagged commit, that matches the pattern gives the version (the capture
+#          group), which must equal the tag name. The regex is jq's (Oniguruma).
+#      A missing config, a missing file, no matching line or an API error fails the check.
+#
+# LIMITS: THIS CHECK IS A REPORT, NOT A GATE
+#   - A workflow cannot refuse a tag. When a check fails, the tag stays on the remote and the run turns red: someone
+#     has to look at it and fix or delete the tag by hand.
+#   - It only checks a tag whose commit CONTAINS this file. GitHub runs a tag-push workflow from the workflow file of
+#     the tagged commit, so a tag on a commit that does not have `tag-check.yml` is never checked. This includes
+#     every tag created before this file reached `master`.
+#   - GitHub creates no push event at all when more than three tags are pushed at once, so such a push is not
+#     checked either. Push release tags one at a time.
+#   - "Verified" (check 3) means GitHub validated the signature against a key that is registered on a GitHub
+#     account whose e-mail matches the tagger. That is enough for a repository where only the maintainer pushes
+#     tags; it does not prove, by itself, who the signer is.
+#
+# GUARANTEES
+#   - Read-only: `contents: read` is the only permission, and the only credential is the default GITHUB_TOKEN.
+#     Nothing is created, moved or deleted.
+#   - No checkout and no action at all: every check goes through `gh api` and `jq`, both preinstalled on the runner.
+#     No third-party action means nothing for a dependency bot to rewrite, so the file never drifts from the kit.
+#   - Fail closed: a check that cannot run (GitHub API error, missing config or file, no `master`) fails the job.
+#   - The tag name is validated before any other use, and values reach the script only through `env`, never through
+#     `${{ }}` inside the script. The file and the pattern come from the project's own config, are used only as jq
+#     arguments (and the file, URL-encoded, in an API path), and never reach a shell or an `eval`.
+#   - The signature payload is never printed: it carries an e-mail address. Only `verified` and `reason` are read,
+#     and the reason is reduced to [a-z_].
+#
+# NOTE
+#   GitHub runs a tag-push workflow from the workflow file that exists in the TAGGED commit. This file therefore only
+#   runs for tags created after it landed on `master`.
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+# There is deliberately no `concurrency` block. The check is read-only, so there is nothing to serialise, and a
+# single concurrency group would keep only one pending run: GitHub replaces an older pending run by a newer one, so
+# several tags pushed in a row would silently lose checks.
+
+jobs:
+  check:
+    name: Check the pushed release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          failed=0
+          pass() { echo "✅ $1"; echo "| ✅ | $1 |" >> "$GITHUB_STEP_SUMMARY"; }
+          warn() { echo "⚠️ $1"; echo "| ⚠️ | $1 |" >> "$GITHUB_STEP_SUMMARY"; }
+          fail() { echo "❌ $1" >&2; echo "| ❌ | $1 |" >> "$GITHUB_STEP_SUMMARY"; failed=1; }
+          # stop MESSAGE: the tag cannot be checked at all. Report it and fail the job, with nothing else checked.
+          stop() {
+            fail "$1"
+            { echo; echo "**❌ The tag \`$TAG\` was not checked.**"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          sha_re='^[0-9a-f]{40}$'
+
+          # 1. The tag name, validated BEFORE any other use. Fail closed: nothing else is run on a name that is not
+          #    a semver version. The raw value is only echoed after a line of prose, so it cannot be read as a
+          #    workflow command.
+          semver_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if ! [[ "$TAG" =~ $semver_re ]]; then
+            echo "The pushed tag name is not a valid semver version: $TAG" >&2
+            {
+              echo "## 🔎 Release tag check"
+              echo
+              echo "| Result | Check |"
+              echo "|---|---|"
+              echo "| ❌ | The tag name is not a valid semver version (nothing else was checked) |"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          {
+            echo "## 🔎 Release tag check: \`$TAG\`"
+            echo
+            echo "| Result | Check |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          pass "1. The tag name \`$TAG\` is a valid semver version"
+
+          # 2. The tag is annotated: the ref points to an object of type `tag`, not straight to a commit. A tag that
+          #    cannot be read at all stops here. A lightweight tag only fails this check: the others still run.
+          if ! ref_info=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.type, .object.sha' 2>/dev/null); then
+            stop "2. The tag could not be read from GitHub (API error)"
+          fi
+          { read -r ref_type; read -r tag_sha; } <<< "$ref_info"
+          if ! [[ "$tag_sha" =~ $sha_re ]]; then
+            stop "2. GitHub returned no valid object for the tag"
+          fi
+          annotated=0
+          object_type=""
+          commit=""
+          if [ "$ref_type" = tag ]; then
+            annotated=1
+            pass "2. The tag is annotated"
+          else
+            fail "2. The tag is not annotated (it points to a $(printf '%s' "$ref_type" | tr -cd 'a-z_')), and a lightweight tag cannot be signed"
+            # A lightweight tag points straight to its commit.
+            object_type=$ref_type
+            commit=$tag_sha
+          fi
+
+          # 3. GitHub reports the signature as verified. This reads the tag object: only `verified`, `reason` and the
+          #    object are read, never the payload, and the reason is reduced to [a-z_] before it is printed, in the
+          #    summary whatever the verdict is.
+          if [ "$annotated" = 1 ]; then
+            if tag_info=$(gh api "repos/$REPO/git/tags/$tag_sha" --jq '.verification.verified, .verification.reason, .object.type, .object.sha' 2>/dev/null); then
+              { read -r verified; read -r reason; read -r object_type; read -r commit; } <<< "$tag_info"
+              reason=$(printf '%s' "$reason" | tr -cd 'a-z_')
+              if [ "$verified" = true ]; then
+                pass "3. GitHub reports the signature as verified (reason: ${reason:-unknown})"
+              else
+                fail "3. GitHub does not report the signature as verified (reason: ${reason:-unknown})"
+              fi
+            else
+              fail "3. Could not read the tag object from GitHub (API error)"
+            fi
+          else
+            fail "3. The signature was not checked: the tag is not annotated"
+          fi
+
+          # 4. The tagged commit is reachable from master: compare says `ahead` (master has more) or `identical`.
+          if [ "$object_type" = commit ] && [[ "$commit" =~ $sha_re ]]; then
+            if status=$(gh api "repos/$REPO/compare/$commit...master?per_page=1" --jq .status 2>/dev/null); then
+              if [ "$status" = ahead ] || [ "$status" = identical ]; then
+                pass "4. The tagged commit \`${commit:0:7}\` is reachable from \`master\`"
+              else
+                fail "4. The tagged commit \`${commit:0:7}\` is not reachable from \`master\` (compare status: $(printf '%s' "$status" | tr -cd 'a-z_'))"
+              fi
+            else
+              fail "4. Could not compare the tagged commit with \`master\` (API error)"
+            fi
+          else
+            fail "4. The tag does not point to a commit"
+            commit=""
+          fi
+
+          # 5. The version at the tagged commit equals the tag. The project says where to read it in
+          #    .github/tsouquet-kit.json, read at the tagged commit. The version is extracted with the same jq
+          #    expression as version_from_text in the kit's scripts/lib.sh: keep the two identical.
+          config=.github/tsouquet-kit.json
+          if [ -z "$commit" ]; then
+            fail "5. The version was not checked: there is no tagged commit to read"
+          elif ! kit_json=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$REPO/contents/$config?ref=$commit" 2>/dev/null); then
+            fail "5. \`$config\` could not be read at the tagged commit"
+          elif ! jq -e 'type == "object" and has("version")' <<< "$kit_json" > /dev/null 2>&1; then
+            fail "5. \`$config\` at the tagged commit has no \`version\` key"
+          elif [ "$(jq -c .version <<< "$kit_json")" = null ]; then
+            warn "5. No version source is declared in \`$config\`: the version was not compared with the tag"
+          elif ! { version_file=$(jq -er '.version.file | select(type == "string" and . != "")' <<< "$kit_json") \
+                   && version_pattern=$(jq -er '.version.pattern | select(type == "string" and . != "")' <<< "$kit_json"); } 2>/dev/null; then
+            fail "5. \`version\` in \`$config\` is not \`null\` or a \`file\` and a \`pattern\`"
+          else
+            file_path=$(jq -rn --arg p "$version_file" '$p | split("/") | map(@uri) | join("/")')
+            if ! file_text=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$REPO/contents/$file_path?ref=$commit" 2>/dev/null); then
+              fail "5. The version file could not be read at the tagged commit"
+            elif ! found=$(printf '%s\n' "$file_text" | jq -Rrs --arg re "$version_pattern" '[ split("\n")[] | match($re) | .captures[0].string | select(. != null) ] | first // empty' 2>/dev/null); then
+              fail "5. The version pattern could not be applied to the version file"
+            elif [ "$found" = "$TAG" ]; then
+              pass "5. The version file at the tagged commit says \`$found\`, the same as the tag"
+            elif [[ "$found" =~ $semver_re ]]; then
+              fail "5. The version file at the tagged commit says \`$found\`, which differs from the tag \`$TAG\`"
+            else
+              fail "5. No valid version could be read from the version file at the tagged commit"
+            fi
+          fi
+
+          if [ "$failed" -ne 0 ]; then
+            { echo; echo "**❌ The tag \`$TAG\` did not pass every check.**"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          { echo; echo "**✅ The tag \`$TAG\` passed every check.**"; } >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
