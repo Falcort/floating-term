@@ -1,0 +1,267 @@
+import Foundation
+import ServiceManagement
+import Testing
+
+@testable import GlassTerm
+
+/// The login item at first launch. Never the real `SMAppService`, which would add the test runner to
+/// the user's login items, and never the real `local.glassterm` defaults domain.
+struct LoginItemTests {
+  private let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
+  private let installed = URL(fileURLWithPath: "/Users/someone/Applications/GlassTerm.app")
+  private let id = "local.glassterm"
+
+  /// A login-item service that does nothing but remember what it was asked.
+  private final class FakeService: LoginItemService {
+    var status: LoginItemStatus
+    var registerError: Error?
+    var unregisterError: Error?
+    private(set) var registers = 0
+    private(set) var unregisters = 0
+
+    init(_ status: LoginItemStatus) { self.status = status }
+
+    func register() throws {
+      registers += 1
+      if let registerError { throw registerError }
+      status = .enabled
+    }
+
+    func unregister() throws {
+      unregisters += 1
+      if let unregisterError { throw unregisterError }
+      status = .notRegistered
+    }
+  }
+
+  /// A uniquely named defaults domain, removed at the end of `body`.
+  private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
+    let name = "glassterm-test-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defer { defaults.removePersistentDomain(forName: name) }
+    try body(defaults)
+  }
+
+  private func steps(
+    _ launch: Bool, flag: Bool = false, _ status: LoginItemStatus, url: URL? = nil,
+    identifier: String? = "local.glassterm"
+  ) -> [LoginItem.Step] {
+    LoginItem.steps(
+      launchAtLogin: launch, flagSet: flag, status: status, bundleIdentifier: identifier,
+      bundleURL: url ?? installed, home: home)
+  }
+
+  private func apply(
+    _ launch: Bool, _ service: FakeService, _ defaults: UserDefaults, url: URL? = nil
+  ) -> String? {
+    LoginItem.apply(
+      launchAtLogin: launch, service: service, defaults: defaults, bundleIdentifier: id,
+      bundleURL: url ?? installed, home: home)
+  }
+
+  private func error(_ code: Int) -> NSError {
+    NSError(
+      domain: "test", code: code,
+      userInfo: [NSLocalizedDescriptionKey: "a message that must not be shown"])
+  }
+
+  // MARK: The installed app
+
+  @Test func onlyTheAppInTheApplicationsFolderOfTheUserOrTheSystemIsInstalled() {
+    func installed(_ path: String, id: String? = "local.glassterm") -> Bool {
+      LoginItem.isInstalledApp(
+        bundleIdentifier: id, bundleURL: URL(fileURLWithPath: path), home: home)
+    }
+    #expect(installed("/Users/someone/Applications/GlassTerm.app"))
+    #expect(installed("/Applications/GlassTerm.app"))
+    // The copy that `scripts/build-app.sh` leaves, with the same Info.plist: never registered.
+    #expect(!installed("/Users/someone/git/floating-term/.build/GlassTerm.app"))
+    #expect(!installed("/Users/someone/Applications/Sub/GlassTerm.app"))  // not directly in it
+    #expect(!installed("/Users/someone/Downloads/GlassTerm.app"))
+    #expect(!installed("/Users/someone/Applications/GlassTerm"))  // not a .app
+    #expect(!installed("/Users/someone/git/floating-term/.build/release/GlassTerm"))  // swift run
+    #expect(!installed("/Applications/GlassTerm.app", id: "com.other.app"))
+    #expect(!installed("/Applications/GlassTerm.app", id: nil))  // a bare binary has none
+    #expect(!installed("/Users/other/Applications/GlassTerm.app"))  // another user's folder
+  }
+
+  @Test func theIdentifierIsTheOneInInfoPlist() throws {
+    let root = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
+    let plist = try #require(
+      try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    #expect(plist["CFBundleIdentifier"] as? String == LoginItem.bundleIdentifier)
+  }
+
+  // MARK: The decision
+
+  @Test func aBundleThatIsNotTheInstalledAppNeverDoesAnything() {
+    let build = URL(fileURLWithPath: "/Users/someone/git/floating-term/.build/GlassTerm.app")
+    for launch in [true, false] {
+      for flag in [true, false] {
+        for status in [LoginItemStatus.notRegistered, .enabled, .requiresApproval, .notFound] {
+          #expect(steps(launch, flag: flag, status, url: build) == [])
+          #expect(steps(launch, flag: flag, status, identifier: nil) == [])
+        }
+      }
+    }
+  }
+
+  @Test func theFirstLaunchRegistersThenSetsTheFlag() {
+    #expect(steps(true, .notRegistered) == [.register, .setFlag])
+  }
+
+  @Test func anItemThatIsAlreadyThereOnlySetsTheFlag() {
+    #expect(steps(true, .enabled) == [.setFlag])
+    #expect(steps(true, .requiresApproval) == [.setFlag])
+  }
+
+  @Test func anItemThatIsNotFoundIsReportedAndNothingElse() {
+    #expect(steps(true, .notFound) == [.reportNotFound])
+  }
+
+  @Test func onceTheFlagIsSetTheUsersChoiceWins() {
+    for status in [LoginItemStatus.notRegistered, .enabled, .requiresApproval, .notFound] {
+      #expect(steps(true, flag: true, status) == [])
+    }
+  }
+
+  @Test func offUnregistersAListedItemAndClearsTheFlag() {
+    #expect(steps(false, .enabled) == [.unregister, .clearFlag])
+    // Awaiting approval is still listed, only not allowed to run.
+    #expect(steps(false, .requiresApproval) == [.unregister, .clearFlag])
+  }
+
+  @Test func offAlwaysClearsTheFlagSoThatGoingBackToOnRegistersAgain() {
+    #expect(steps(false, .notRegistered) == [.clearFlag])
+    #expect(steps(false, .notFound) == [.clearFlag])
+    #expect(steps(false, flag: true, .notRegistered) == [.clearFlag])
+  }
+
+  // MARK: Running it
+
+  @Test func theFirstLaunchRegistersAndSetsTheFlagOnce() {
+    withDefaults { defaults in
+      let service = FakeService(.notRegistered)
+      #expect(apply(true, service, defaults) == nil)
+      #expect(service.registers == 1)
+      #expect(defaults.bool(forKey: LoginItem.flagKey))
+      // The user removes it in System Settings: the next launch leaves it alone.
+      service.status = .notRegistered
+      #expect(apply(true, service, defaults) == nil)
+      #expect(service.registers == 1)
+    }
+  }
+
+  @Test func anItemAlreadyEnabledOrAwaitingApprovalIsNotRegisteredAgain() {
+    for status in [LoginItemStatus.enabled, .requiresApproval] {
+      withDefaults { defaults in
+        let service = FakeService(status)
+        #expect(apply(true, service, defaults) == nil)
+        #expect(service.registers == 0)
+        #expect(defaults.bool(forKey: LoginItem.flagKey))
+      }
+    }
+  }
+
+  @Test func aFailedRegistrationShowsOnlyTheCodeAndLeavesTheFlagForTheNextLaunch() {
+    withDefaults { defaults in
+      let service = FakeService(.notRegistered)
+      service.registerError = error(kSMErrorInvalidSignature)
+      let line = apply(true, service, defaults)
+      #expect(
+        line == "Couldn't add GlassTerm to the login items (error \(kSMErrorInvalidSignature)).\r\n"
+      )
+      #expect(line?.contains("must not be shown") == false)
+      #expect(!defaults.bool(forKey: LoginItem.flagKey))
+      // The next launch tries again.
+      service.registerError = nil
+      #expect(apply(true, service, defaults) == nil)
+      #expect(defaults.bool(forKey: LoginItem.flagKey))
+      #expect(service.registers == 2)
+    }
+  }
+
+  @Test func anItemThatIsAlreadyRegisteredCountsAsDone() {
+    withDefaults { defaults in
+      let service = FakeService(.notRegistered)
+      service.registerError = error(kSMErrorAlreadyRegistered)
+      #expect(apply(true, service, defaults) == nil)  // no error line at every launch
+      #expect(defaults.bool(forKey: LoginItem.flagKey))
+    }
+  }
+
+  @Test func anItemThatIsNotFoundHasItsOwnLineAndNoFlag() {
+    withDefaults { defaults in
+      let service = FakeService(.notFound)
+      let line = apply(true, service, defaults)
+      #expect(line == "Couldn't add GlassTerm to the login items (status: not found).\r\n")
+      #expect(service.registers == 0)
+      #expect(!defaults.bool(forKey: LoginItem.flagKey))
+    }
+  }
+
+  @Test func offRemovesTheItemAndClearsTheFlag() {
+    for status in [LoginItemStatus.enabled, .requiresApproval] {
+      withDefaults { defaults in
+        defaults.set(true, forKey: LoginItem.flagKey)
+        let service = FakeService(status)
+        #expect(apply(false, service, defaults) == nil)
+        #expect(service.unregisters == 1)
+        #expect(!defaults.bool(forKey: LoginItem.flagKey))
+        // Going back to on registers again.
+        #expect(apply(true, service, defaults) == nil)
+        #expect(service.registers == 1)
+      }
+    }
+  }
+
+  @Test func offWithNothingThereOnlyClearsTheFlag() {
+    withDefaults { defaults in
+      defaults.set(true, forKey: LoginItem.flagKey)
+      let service = FakeService(.notRegistered)
+      #expect(apply(false, service, defaults) == nil)
+      #expect(service.unregisters == 0)
+      #expect(!defaults.bool(forKey: LoginItem.flagKey))
+    }
+  }
+
+  @Test func anItemThatIsAlreadyGoneCountsAsDoneWhenRemoving() {
+    withDefaults { defaults in
+      defaults.set(true, forKey: LoginItem.flagKey)
+      let service = FakeService(.enabled)
+      service.unregisterError = error(kSMErrorJobNotFound)
+      #expect(apply(false, service, defaults) == nil)
+      #expect(!defaults.bool(forKey: LoginItem.flagKey))
+    }
+  }
+
+  @Test func aFailedRemovalShowsOnlyTheCodeAndChangesNothing() {
+    withDefaults { defaults in
+      defaults.set(true, forKey: LoginItem.flagKey)
+      let service = FakeService(.enabled)
+      service.unregisterError = error(kSMErrorInternalFailure)
+      let line = apply(false, service, defaults)
+      #expect(
+        line
+          == "Couldn't remove GlassTerm from the login items (error \(kSMErrorInternalFailure)).\r\n"
+      )
+      #expect(line?.contains("must not be shown") == false)
+      #expect(defaults.bool(forKey: LoginItem.flagKey))
+    }
+  }
+
+  @Test func aBundleThatIsNotTheInstalledAppTouchesNeitherTheServiceNorTheDefaults() {
+    let build = URL(fileURLWithPath: "/Users/someone/git/floating-term/.build/GlassTerm.app")
+    for launch in [true, false] {
+      withDefaults { defaults in
+        let service = FakeService(.enabled)
+        service.status = launch ? .notRegistered : .enabled
+        #expect(apply(launch, service, defaults, url: build) == nil)
+        #expect(service.registers == 0 && service.unregisters == 0)
+        #expect(defaults.dictionaryRepresentation().keys.contains(LoginItem.flagKey) == false)
+      }
+    }
+  }
+}

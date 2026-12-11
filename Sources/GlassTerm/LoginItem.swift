@@ -1,0 +1,131 @@
+import Foundation
+import ServiceManagement
+
+/// What the system says about GlassTerm as a login item (`SMAppService.Status`).
+enum LoginItemStatus: Equatable {
+  case notRegistered, enabled, requiresApproval, notFound
+}
+
+/// The login-item service, behind a protocol so that tests use a fake: the real one would add the
+/// test runner to the user's login items.
+protocol LoginItemService {
+  var status: LoginItemStatus { get }
+  func register() throws
+  func unregister() throws
+}
+
+/// `SMAppService.mainApp`: the only way GlassTerm touches the login items. No LaunchAgent plist
+/// is written by hand.
+struct MainAppLoginItem: LoginItemService {
+  var status: LoginItemStatus {
+    switch SMAppService.mainApp.status {
+    case .notRegistered: .notRegistered
+    case .enabled: .enabled
+    case .requiresApproval: .requiresApproval
+    case .notFound: .notFound
+    @unknown default: .notFound
+    }
+  }
+
+  func register() throws { try SMAppService.mainApp.register() }
+  func unregister() throws { try SMAppService.mainApp.unregister() }
+}
+
+/// Adds GlassTerm to the login items at its first launch, once, and removes it when
+/// `Config.launchAtLogin` is off. Only the installed app does anything.
+enum LoginItem {
+  /// The bundle identifier of the installed app (`Resources/Info.plist`).
+  static let bundleIdentifier = "local.glassterm"
+
+  /// The key, in the app's own defaults domain, of the flag "the first-launch registration was
+  /// done". It is what lets the user's removal of the item in System Settings stand.
+  static let flagKey = "loginItemFirstLaunchDone"
+
+  /// Whether this is the installed app: the bundle `local.glassterm`, a `.app`, sitting directly
+  /// in `~/Applications` or `/Applications` (paths standardized, symlinks resolved).
+  /// `scripts/build-app.sh` also leaves `.build/GlassTerm.app` with the same `Info.plist`:
+  /// registering that copy would leave a dead entry once `.build` is cleaned.
+  static func isInstalledApp(bundleIdentifier: String?, bundleURL: URL, home: URL) -> Bool {
+    guard bundleIdentifier == Self.bundleIdentifier, bundleURL.pathExtension == "app" else {
+      return false
+    }
+    func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+    let folders = [
+      home.appendingPathComponent("Applications", isDirectory: true),
+      URL(fileURLWithPath: "/Applications", isDirectory: true),
+    ]
+    return folders.map(path).contains(path(bundleURL.deletingLastPathComponent()))
+  }
+
+  enum Step: Equatable {
+    case register, unregister, setFlag, clearFlag
+    /// The status says the app is not found: nothing can be done, and it is reported.
+    case reportNotFound
+  }
+
+  /// What to do, in order. Nothing, ever, unless this is the installed app.
+  ///
+  /// With `launchAtLogin` on and the flag not set (the first launch): register if the item is not
+  /// there, then set the flag; with the item already enabled or awaiting approval, only set the
+  /// flag. With the flag set, nothing: the user's choice in System Settings wins. With it off:
+  /// unregister an item that is still listed (`.enabled`, or `.requiresApproval`, which is listed
+  /// but not allowed to run), and clear the flag, so that going back to on registers again.
+  static func steps(
+    launchAtLogin: Bool, flagSet: Bool, status: LoginItemStatus, bundleIdentifier: String?,
+    bundleURL: URL, home: URL
+  ) -> [Step] {
+    guard
+      isInstalledApp(bundleIdentifier: bundleIdentifier, bundleURL: bundleURL, home: home)
+    else { return [] }
+    if launchAtLogin {
+      if flagSet { return [] }
+      switch status {
+      case .notRegistered: return [.register, .setFlag]
+      case .enabled, .requiresApproval: return [.setFlag]
+      case .notFound: return [.reportNotFound]
+      }
+    }
+    switch status {
+    case .enabled, .requiresApproval: return [.unregister, .clearFlag]
+    case .notRegistered, .notFound: return [.clearFlag]
+    }
+  }
+
+  /// Runs `steps` and returns the line to add to the terminal's startup message when something
+  /// failed (the error code only, never the message), else `nil`. A failure stops there, and the
+  /// flag is not changed, so that the next launch tries again. Two errors mean the job is already
+  /// done and count as success: already registered, on register, and job not found, on unregister.
+  static func apply(
+    launchAtLogin: Bool, service: LoginItemService, defaults: UserDefaults,
+    bundleIdentifier: String?, bundleURL: URL, home: URL
+  ) -> String? {
+    let steps = steps(
+      launchAtLogin: launchAtLogin, flagSet: defaults.bool(forKey: flagKey),
+      status: service.status, bundleIdentifier: bundleIdentifier, bundleURL: bundleURL, home: home)
+    for step in steps {
+      switch step {
+      case .register:
+        do {
+          try service.register()
+        } catch {
+          let code = (error as NSError).code
+          if code == kSMErrorAlreadyRegistered { continue }
+          return "Couldn't add GlassTerm to the login items (error \(code)).\r\n"
+        }
+      case .unregister:
+        do {
+          try service.unregister()
+        } catch {
+          let code = (error as NSError).code
+          if code == kSMErrorJobNotFound { continue }
+          return "Couldn't remove GlassTerm from the login items (error \(code)).\r\n"
+        }
+      case .setFlag: defaults.set(true, forKey: flagKey)
+      case .clearFlag: defaults.removeObject(forKey: flagKey)
+      case .reportNotFound:
+        return "Couldn't add GlassTerm to the login items (status: not found).\r\n"
+      }
+    }
+    return nil
+  }
+}
