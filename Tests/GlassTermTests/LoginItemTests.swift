@@ -16,6 +16,8 @@ struct LoginItemTests {
     var status: LoginItemStatus
     var registerError: Error?
     var unregisterError: Error?
+    /// The status once a call has failed, as the system's would be after the error.
+    var statusAfterFailure: LoginItemStatus?
     private(set) var registers = 0
     private(set) var unregisters = 0
 
@@ -23,13 +25,19 @@ struct LoginItemTests {
 
     func register() throws {
       registers += 1
-      if let registerError { throw registerError }
+      if let registerError {
+        if let statusAfterFailure { status = statusAfterFailure }
+        throw registerError
+      }
       status = .enabled
     }
 
     func unregister() throws {
       unregisters += 1
-      if let unregisterError { throw unregisterError }
+      if let unregisterError {
+        if let statusAfterFailure { status = statusAfterFailure }
+        throw unregisterError
+      }
       status = .notRegistered
     }
   }
@@ -183,12 +191,35 @@ struct LoginItemTests {
     }
   }
 
-  @Test func anItemThatIsAlreadyRegisteredCountsAsDone() {
-    withDefaults { defaults in
-      let service = FakeService(.notRegistered)
-      service.registerError = error(kSMErrorAlreadyRegistered)
-      #expect(apply(true, service, defaults) == nil)  // no error line at every launch
-      #expect(defaults.bool(forKey: LoginItem.flagKey))
+  @Test func anItemThatIsAlreadyRegisteredCountsAsDoneWhenTheStatusConfirmsIt() {
+    for confirmed in [LoginItemStatus.enabled, .requiresApproval] {
+      withDefaults { defaults in
+        let service = FakeService(.notRegistered)
+        service.registerError = error(kSMErrorAlreadyRegistered)
+        service.statusAfterFailure = confirmed  // the status read again says it is there
+        #expect(apply(true, service, defaults) == nil)  // no error line at every launch
+        #expect(defaults.bool(forKey: LoginItem.flagKey))
+      }
+    }
+  }
+
+  @Test func anAlreadyRegisteredErrorThatTheStatusDoesNotConfirmIsARealFailure() {
+    // The code alone could be another domain's error: POSIX ENOMEM is 12, as the SDK's constant.
+    let errors = [
+      error(kSMErrorAlreadyRegistered),
+      NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM)),
+    ]
+    for failure in errors {
+      for unconfirmed in [LoginItemStatus.notRegistered, .notFound] {
+        withDefaults { defaults in
+          let service = FakeService(.notRegistered)
+          service.registerError = failure
+          service.statusAfterFailure = unconfirmed
+          let line = apply(true, service, defaults)
+          #expect(line == "Couldn't add GlassTerm to the login items (error \(failure.code)).\r\n")
+          #expect(!defaults.bool(forKey: LoginItem.flagKey))  // the next launch tries again
+        }
+      }
     }
   }
 
@@ -227,13 +258,35 @@ struct LoginItemTests {
     }
   }
 
-  @Test func anItemThatIsAlreadyGoneCountsAsDoneWhenRemoving() {
+  @Test func anItemThatIsAlreadyGoneCountsAsDoneWhenRemovingIfTheStatusConfirmsIt() {
     withDefaults { defaults in
       defaults.set(true, forKey: LoginItem.flagKey)
       let service = FakeService(.enabled)
       service.unregisterError = error(kSMErrorJobNotFound)
+      service.statusAfterFailure = .notRegistered  // the status read again says it is gone
       #expect(apply(false, service, defaults) == nil)
       #expect(!defaults.bool(forKey: LoginItem.flagKey))
+    }
+  }
+
+  @Test func aJobNotFoundErrorThatTheStatusDoesNotConfirmIsARealFailure() {
+    // POSIX ENXIO is 6, as the SDK's constant: another domain's error, with the item still there.
+    let errors = [
+      error(kSMErrorJobNotFound),
+      NSError(domain: NSPOSIXErrorDomain, code: Int(ENXIO)),
+    ]
+    for failure in errors {
+      for unconfirmed in [LoginItemStatus.enabled, .requiresApproval] {
+        withDefaults { defaults in
+          defaults.set(true, forKey: LoginItem.flagKey)
+          let service = FakeService(unconfirmed)
+          service.unregisterError = failure
+          let line = apply(false, service, defaults)
+          #expect(
+            line == "Couldn't remove GlassTerm from the login items (error \(failure.code)).\r\n")
+          #expect(defaults.bool(forKey: LoginItem.flagKey))  // unchanged
+        }
+      }
     }
   }
 

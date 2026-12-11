@@ -95,6 +95,10 @@ enum LoginItem {
   /// failed (the error code only, never the message), else `nil`. A failure stops there, and the
   /// flag is not changed, so that the next launch tries again. Two errors mean the job is already
   /// done and count as success: already registered, on register, and job not found, on unregister.
+  /// The SDK headers give these codes but not the error's domain, so the code alone could be
+  /// another domain's error (POSIX `ENOMEM`, `ENXIO`) and would set or clear the flag with the
+  /// item in another state: the status, read again right after, must confirm it (enabled or
+  /// awaiting approval after "already registered", not registered after "job not found").
   static func apply(
     launchAtLogin: Bool, service: LoginItemService, defaults: UserDefaults,
     bundleIdentifier: String?, bundleURL: URL, home: URL
@@ -109,7 +113,11 @@ enum LoginItem {
           try service.register()
         } catch {
           let code = (error as NSError).code
-          if code == kSMErrorAlreadyRegistered { continue }
+          if code == kSMErrorAlreadyRegistered,
+            service.status == .enabled || service.status == .requiresApproval
+          {
+            continue
+          }
           return "Couldn't add GlassTerm to the login items (error \(code)).\r\n"
         }
       case .unregister:
@@ -117,7 +125,7 @@ enum LoginItem {
           try service.unregister()
         } catch {
           let code = (error as NSError).code
-          if code == kSMErrorJobNotFound { continue }
+          if code == kSMErrorJobNotFound, service.status == .notRegistered { continue }
           return "Couldn't remove GlassTerm from the login items (error \(code)).\r\n"
         }
       case .setFlag: defaults.set(true, forKey: flagKey)
