@@ -71,6 +71,19 @@ enum Config {
   /// fallback (slide and fade).
   static let cameraAnimationEnabled = true
 
+  /// `true` hides the panel when it stops being the window that takes the keyboard: clicking
+  /// another app's window, or Cmd+Tab to another app, puts it back into the camera. The trade-off:
+  /// with it on, clicking another app to drag a file from Finder, say, also hides the panel. `false`
+  /// keeps the panel up until Cmd+` is pressed again. Nothing inside the panel hides it: clicks,
+  /// selection, Escape and the shortcuts all leave it up.
+  static let hidesOnFocusLoss = true
+
+  /// `true` adds GlassTerm to the login items at its first launch, once. After that the user's
+  /// choice in System Settings > General > Login Items & Extensions wins: removing the item there
+  /// is never undone. `false` removes the item at the next launch if it is there. Only the
+  /// installed app (the bundle `local.glassterm`) ever touches the login items.
+  static let launchAtLogin = true
+
   /// Inner margin in points between the glass edge and the terminal text.
   static let terminalPadding: CGFloat = 10
 

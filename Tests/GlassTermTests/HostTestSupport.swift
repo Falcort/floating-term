@@ -40,6 +40,26 @@ final class ManualClock {
 final class UnshownPanel: TerminalPanel {
   var orders: [String] = []
 
+  /// The screens the panel sees: `nil` for the real ones, `[]` for none.
+  var screens: [NSScreen]?
+  override var connectedScreens: [NSScreen] { screens ?? super.connectedScreens }
+
+  /// Moves the placement up by this many points, as a Dock that shows does.
+  var dockHeight: CGFloat = 0
+  override func placementFrame(for screen: NSScreen) -> NSRect {
+    var frame = super.placementFrame(for: screen)
+    frame.origin.y += dockHeight
+    frame.size.height -= dockHeight
+    return frame
+  }
+
+  /// Runs inside `setFrame`, where `move(to:)` has lowered the level.
+  var duringSetFrame: (() -> Void)?
+  override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+    duringSetFrame?()
+    super.setFrame(frameRect, display: flag)
+  }
+
   override func orderFrontRegardless() { orders.append("front") }
   override func makeKey() { orders.append("key") }
   override func orderOut(_ sender: Any?) { orders.append("out") }
