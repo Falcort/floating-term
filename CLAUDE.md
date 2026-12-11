@@ -62,3 +62,4 @@ These are the checks that "every project check" refers to in the issue and PR te
 - Dependencies are pinned to an exact released version, and `Package.resolved` is committed.
 - The `.app` gets ad hoc code signing only (`codesign --force -s -`), with no Developer ID and no notarization.
 - OSC 52: clipboard reads are denied, so no program, local or remote, can read the clipboard. Clipboard writes are allowed (user's decision, 2026-12-05).
+- The login item goes only through `SMAppService.mainApp`, and only from the app installed in `~/Applications` or `/Applications` (never `swift run`, the test runner or `.build/GlassTerm.app`). Tests never touch the real service or the real `local.glassterm` defaults domain.
