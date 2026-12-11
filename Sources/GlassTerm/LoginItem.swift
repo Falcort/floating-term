@@ -4,6 +4,16 @@ import ServiceManagement
 /// What the system says about GlassTerm as a login item (`SMAppService.Status`).
 enum LoginItemStatus: Equatable {
   case notRegistered, enabled, requiresApproval, notFound
+
+  /// The status in words, for the line that names it.
+  var label: String {
+    switch self {
+    case .notRegistered: "not registered"
+    case .enabled: "enabled"
+    case .requiresApproval: "requires approval"
+    case .notFound: "not found"
+    }
+  }
 }
 
 /// The login-item service, behind a protocol so that tests use a fake: the real one would add the
@@ -59,15 +69,16 @@ enum LoginItem {
 
   enum Step: Equatable {
     case register, unregister, setFlag, clearFlag
-    /// The status says the app is not found: nothing can be done, and it is reported.
-    case reportNotFound
   }
 
   /// What to do, in order. Nothing, ever, unless this is the installed app.
   ///
   /// With `launchAtLogin` on and the flag not set (the first launch): register if the item is not
   /// there, then set the flag; with the item already enabled or awaiting approval, only set the
-  /// flag. With the flag set, nothing: the user's choice in System Settings wins. With it off:
+  /// flag. `.notFound` counts as "not there": the installed app that was never registered reads it
+  /// (the header says only "an error occurred and no such service could be found"), so only
+  /// `register()` and the status after it can tell. With the flag set, nothing: the user's choice
+  /// in System Settings wins. With it off:
   /// unregister an item that is still listed (`.enabled`, or `.requiresApproval`, which is listed
   /// but not allowed to run), and clear the flag, so that going back to on registers again.
   static func steps(
@@ -80,9 +91,8 @@ enum LoginItem {
     if launchAtLogin {
       if flagSet { return [] }
       switch status {
-      case .notRegistered: return [.register, .setFlag]
+      case .notRegistered, .notFound: return [.register, .setFlag]
       case .enabled, .requiresApproval: return [.setFlag]
-      case .notFound: return [.reportNotFound]
       }
     }
     switch status {
@@ -92,9 +102,17 @@ enum LoginItem {
   }
 
   /// Runs `steps` and returns the line to add to the terminal's startup message when something
-  /// failed (the error code only, never the message), else `nil`. A failure stops there, and the
-  /// flag is not changed, so that the next launch tries again. Two errors mean the job is already
-  /// done and count as success: already registered, on register, and job not found, on unregister.
+  /// failed (the error code only, never the message) or needs the user, else `nil`. A failure stops
+  /// there, and the flag is not changed, so that the next launch tries again.
+  ///
+  /// A `register()` that returns without an error is confirmed by the status read right after it:
+  /// `.enabled` is done; `.requiresApproval` is done too, with a line asking for the user's OK in
+  /// System Settings (the item is listed, not yet allowed to run); `.notRegistered` and `.notFound`
+  /// are a failure, with a line that says the register returned without an error and names the
+  /// status that stayed (`unconfirmedLine`): no error code, and not mistaken for one.
+  ///
+  /// Two errors mean the job is already done and count as success: already registered, on
+  /// register, and job not found, on unregister.
   /// The SDK headers give these codes but not the error's domain, so the code alone could be
   /// another domain's error (POSIX `ENOMEM`, `ENXIO`) and would set or clear the flag with the
   /// item in another state: the status, read again right after, must confirm it (enabled or
@@ -106,11 +124,18 @@ enum LoginItem {
     let steps = steps(
       launchAtLogin: launchAtLogin, flagSet: defaults.bool(forKey: flagKey),
       status: service.status, bundleIdentifier: bundleIdentifier, bundleURL: bundleURL, home: home)
+    var notice: String?
     for step in steps {
       switch step {
       case .register:
         do {
           try service.register()
+          switch service.status {
+          case .enabled: break
+          case .requiresApproval: notice = approvalLine
+          case let status:
+            return unconfirmedLine(status)
+          }
         } catch {
           let code = (error as NSError).code
           let status = service.status  // read once, after the error
@@ -130,10 +155,22 @@ enum LoginItem {
         }
       case .setFlag: defaults.set(true, forKey: flagKey)
       case .clearFlag: defaults.removeObject(forKey: flagKey)
-      case .reportNotFound:
-        return "Couldn't add GlassTerm to the login items (status: not found).\r\n"
       }
     }
-    return nil
+    return notice
   }
+
+  /// The line for a register that returned without an error while the status stayed `status`
+  /// (`.notRegistered` or `.notFound`). It says so, so that it can't be mistaken for an error-code
+  /// line, nor for a "nothing was tried" report: the register did run.
+  static func unconfirmedLine(_ status: LoginItemStatus) -> String {
+    "Couldn't add GlassTerm to the login items: the register returned no error, "
+      + "but the status is still \(status.label).\r\n"
+  }
+
+  /// The line for an item that is listed but not yet allowed to run. It doesn't start with
+  /// "Couldn't": nothing failed, the user has one thing to do.
+  static let approvalLine =
+    "GlassTerm needs your OK to open at login: turn it on in System Settings › General › "
+    + "Login Items & Extensions.\r\n"
 }

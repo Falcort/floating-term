@@ -18,6 +18,9 @@ struct LoginItemTests {
     var unregisterError: Error?
     /// The status once a call has failed, as the system's would be after the error.
     var statusAfterFailure: LoginItemStatus?
+    /// The status once a register has returned without an error: the system doesn't always say
+    /// `.enabled` (it can ask for approval, or still not find the service).
+    var statusAfterRegister: LoginItemStatus = .enabled
     private(set) var registers = 0
     private(set) var unregisters = 0
 
@@ -29,7 +32,7 @@ struct LoginItemTests {
         if let statusAfterFailure { status = statusAfterFailure }
         throw registerError
       }
-      status = .enabled
+      status = statusAfterRegister
     }
 
     func unregister() throws {
@@ -120,13 +123,15 @@ struct LoginItemTests {
     #expect(steps(true, .notRegistered) == [.register, .setFlag])
   }
 
+  /// The installed app that was never registered reads `.notFound` on the user's Mac (the header
+  /// says only "an error occurred and no such service could be found"): it must be registered.
+  @Test func aFirstLaunchReadingNotFoundRegistersToo() {
+    #expect(steps(true, .notFound) == [.register, .setFlag])
+  }
+
   @Test func anItemThatIsAlreadyThereOnlySetsTheFlag() {
     #expect(steps(true, .enabled) == [.setFlag])
     #expect(steps(true, .requiresApproval) == [.setFlag])
-  }
-
-  @Test func anItemThatIsNotFoundIsReportedAndNothingElse() {
-    #expect(steps(true, .notFound) == [.reportNotFound])
   }
 
   @Test func onceTheFlagIsSetTheUsersChoiceWins() {
@@ -223,13 +228,77 @@ struct LoginItemTests {
     }
   }
 
-  @Test func anItemThatIsNotFoundHasItsOwnLineAndNoFlag() {
+  // MARK: A register is confirmed by the status read right after it
+
+  @Test func aFirstLaunchReadingNotFoundRegistersAndSetsTheFlagWhenTheStatusSaysEnabled() {
     withDefaults { defaults in
-      let service = FakeService(.notFound)
-      let line = apply(true, service, defaults)
-      #expect(line == "Couldn't add GlassTerm to the login items (status: not found).\r\n")
+      let service = FakeService(.notFound)  // before the register
+      service.statusAfterRegister = .enabled  // after it
+      #expect(apply(true, service, defaults) == nil)  // no line
+      #expect(service.registers == 1)
+      #expect(defaults.bool(forKey: LoginItem.flagKey))
+    }
+  }
+
+  @Test func aRegisterThatLeavesTheItemAwaitingApprovalSetsTheFlagAndAsksForTheOK() {
+    for before in [LoginItemStatus.notRegistered, .notFound] {
+      withDefaults { defaults in
+        let service = FakeService(before)
+        service.statusAfterRegister = .requiresApproval
+        let line = apply(true, service, defaults)
+        #expect(
+          line
+            == "GlassTerm needs your OK to open at login: turn it on in System Settings › General › "
+            + "Login Items & Extensions.\r\n")
+        #expect(line?.hasPrefix("Couldn't") == false)  // nothing failed
+        #expect(service.registers == 1)
+        #expect(defaults.bool(forKey: LoginItem.flagKey))
+      }
+    }
+  }
+
+  @Test func aRegisterThatReturnsWithNothingThereIsAFailureNamingTheStatus() {
+    let lines: [(LoginItemStatus, String)] = [
+      (
+        .notRegistered,
+        "Couldn't add GlassTerm to the login items: the register returned no error, "
+          + "but the status is still not registered.\r\n"
+      ),
+      (
+        .notFound,
+        "Couldn't add GlassTerm to the login items: the register returned no error, "
+          + "but the status is still not found.\r\n"
+      ),
+    ]
+    for before in [LoginItemStatus.notRegistered, .notFound] {
+      for (after, expected) in lines {
+        withDefaults { defaults in
+          let service = FakeService(before)
+          service.statusAfterRegister = after
+          let line = apply(true, service, defaults)
+          #expect(line == expected)
+          // Not an error-code line, and not the old "report only" line: the register did run.
+          #expect(line?.contains("(error") == false)
+          #expect(line?.contains("(status:") == false)
+          #expect(service.registers == 1)
+          #expect(!defaults.bool(forKey: LoginItem.flagKey))  // the next launch tries again
+          // The next launch does try again, and this time the status confirms it.
+          service.statusAfterRegister = .enabled
+          #expect(apply(true, service, defaults) == nil)
+          #expect(service.registers == 2)
+          #expect(defaults.bool(forKey: LoginItem.flagKey))
+        }
+      }
+    }
+  }
+
+  @Test func anItemAwaitingApprovalBeforeTheFirstLaunchOnlySetsTheFlagWithNoLine() {
+    // Nothing is registered, so nothing is confirmed, and there is no line.
+    withDefaults { defaults in
+      let service = FakeService(.requiresApproval)
+      #expect(apply(true, service, defaults) == nil)
       #expect(service.registers == 0)
-      #expect(!defaults.bool(forKey: LoginItem.flagKey))
+      #expect(defaults.bool(forKey: LoginItem.flagKey))
     }
   }
 
