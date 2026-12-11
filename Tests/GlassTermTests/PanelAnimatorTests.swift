@@ -169,8 +169,8 @@ struct PanelAnimatorTests {
     // Invisible at t = 0: no size, at the cutout's centre.
     #expect(morph.state(at: 0).rect.size == .zero)
     #expect(morph.state(at: 0).rect.midX == cutout.midX)
-    // The display has no pixels in the cutout, so what is inside it can't be seen: the shape
-    // stays inside it for the first fiftieth of the track.
+    // Near the camera the shape is tiny and stays inside the reserved zone around the camera, for
+    // the first fiftieth of the track: nothing shows beside or above that zone.
     for t in [CGFloat(0), 0.005, 0.01, 0.02] {
       #expect(cutout.contains(morph.state(at: t).rect))
     }

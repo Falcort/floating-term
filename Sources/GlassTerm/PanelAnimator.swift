@@ -154,8 +154,10 @@ final class PanelAnimator {
     return fallbackDuration > 0 ? .slide : .none
   }
 
-  /// Where the morph starts and ends: a shape of no size at the cutout's centre. It is inside the
-  /// cutout, which the display has no pixels in, so it can't be seen there, and it grows from it.
+  /// Where the morph starts and ends: a shape of no size at the centre of the reserved zone around
+  /// the camera. macOS reports that zone (59 x 40 pt on a MacBook Pro) around a small round hole,
+  /// and the display has pixels around the hole, so the shape is invisible at `t = 0` because it
+  /// has no size, not because of where it is. It grows from there.
   nonisolated static func cameraPoint(in cutout: NSRect) -> NSRect {
     NSRect(x: cutout.midX, y: cutout.midY, width: 0, height: 0)
   }
