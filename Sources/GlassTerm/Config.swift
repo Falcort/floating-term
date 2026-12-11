@@ -54,7 +54,7 @@ enum Config {
   /// Fraction of the camera morph, counted from the camera, over which the shape fades in when
   /// the panel opens, and out, in reverse, when it closes, so that nothing stays visible near the
   /// camera whatever the exact size and place of its hole. 0.2 is the first fifth of the way out
-  /// of the camera. 0 means no fade.
+  /// of the camera. 0 (or less) means no fade, and more than 1 is taken as 1.
   static let cameraFadePortion: CGFloat = 0.2
 
   /// Seconds of the slide and fade on a display with no camera cutout, and of the plain fade with

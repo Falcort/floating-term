@@ -140,12 +140,12 @@ struct PanelAnimatorTests {
     #expect(morph.start.cornerRadii == CornerRadii(dot.height / 2))  // a capsule
     #expect(morph.start.blackOpacity == 1)
     #expect(morph.start.glassOpacity == 0)
-    #expect(morph.start.opacity == 0)  // it fades in
+    #expect(morph.start.cameraOpacity == 0)  // it fades in
     #expect(morph.end.rect == panel)
     #expect(morph.end.cornerRadii == radii)
     #expect(morph.end.blackOpacity == 0)
     #expect(morph.end.glassOpacity == 1)
-    #expect(morph.end.opacity == 1)
+    #expect(morph.end.cameraOpacity == 1)
     #expect(morph.fadePortion == fadePortion)
   }
 
@@ -172,17 +172,45 @@ struct PanelAnimatorTests {
 
   @Test func theShapeFadesInOverTheFirstPartOfTheMorphAndIsOpaqueFromThen() throws {
     let morph = try #require(track(.morph))
-    #expect(morph.state(at: 0).opacity == 0)  // nothing visible at the camera
-    #expect(morph.state(at: fadePortion).opacity == 1)
-    #expect(morph.state(at: fadePortion / 2).opacity == 0.5)
+    #expect(morph.state(at: 0).cameraOpacity == 0)  // nothing visible at the camera
+    #expect(morph.state(at: fadePortion).cameraOpacity == 1)
+    #expect(morph.state(at: fadePortion / 2).cameraOpacity == 0.5)
     var previous: CGFloat = 0
     for step in 0...100 {
       let t = CGFloat(step) / 100
-      let opacity = morph.state(at: t).opacity
-      #expect(opacity >= previous)  // monotonic, so the same backwards: out at the end of a closing
-      if t >= fadePortion { #expect(opacity == 1) }
-      previous = opacity
+      let cameraOpacity = morph.state(at: t).cameraOpacity
+      #expect(cameraOpacity >= previous)  // monotonic: the way out of a closing is the way back
+      #expect(cameraOpacity == min(1, t / fadePortion))  // a function of t alone
+      if t >= fadePortion { #expect(cameraOpacity == 1) }
+      previous = cameraOpacity
     }
+  }
+
+  @Test func theCameraOpacityStaysWithinZeroAndOneLikeTheOtherAlphas() throws {
+    let morph = try #require(track(.morph))
+    // A spring's overshoot can ask for a t below 0 or above 1.
+    #expect(morph.state(at: -0.3).cameraOpacity == 0)
+    #expect(morph.state(at: 1.3).cameraOpacity == 1)
+  }
+
+  @Test func theSameTAlwaysDrawsTheSameShapeWhicheverWayItIsReached() throws {
+    _ = NSApplication.shared
+    let animator = PanelAnimator()
+    animator.configure(track: try #require(track(.morph)), screenFrame: screen)
+    func drawn(_ t: Double) -> [CGFloat] {
+      animator.apply(t: t)
+      return [animator.black.alphaValue, animator.glass.alphaValue, animator.black.frame.minX]
+    }
+    // An opening reaches 0.1 from below, a closing from above, and a reverse started partway
+    // (the shape was at 0.6, a press turned it around) from wherever it was.
+    let up = drawn(0.1)
+    _ = drawn(0.6)
+    let down = drawn(0.1)
+    _ = drawn(0)
+    let fromTheCamera = drawn(0.1)
+    #expect(up == down)
+    #expect(up == fromTheCamera)
+    #expect(up[0] == 0.5 * 0.9)  // half faded in, and 0.9 of the black left in the cross-dissolve
   }
 
   @Test func theFadeOfTheMorphIsOffWithAPortionOfZeroAndKeptWithinTheTrack() throws {
@@ -193,23 +221,29 @@ struct PanelAnimatorTests {
           screenFrame: screen, dotSize: dotSize, fadePortion: portion))
     }
     let off = try morph(0)
-    #expect(off.start.opacity == 1)
-    #expect(off.state(at: 0).opacity == 1)
+    #expect(off.start.cameraOpacity == 1)
+    #expect(off.state(at: 0).cameraOpacity == 1)
     // A portion past the whole track would never reach full opacity at the panel.
     let past = try morph(3)
     #expect(past.fadePortion == 1)
-    #expect(past.state(at: 1).opacity == 1)
-    let negative = try morph(-1)
-    #expect(negative.fadePortion == 0)
-    #expect(negative.start.opacity == 1)
+    #expect(past.state(at: 1).cameraOpacity == 1)
+    // At or below 0 there is no fade at all: the shape is as visible at the camera as anywhere.
+    for portion in [CGFloat(-1), -0.0001, 0] {
+      let none = try morph(portion)
+      #expect(none.fadePortion == 0)
+      #expect(none.start.cameraOpacity == 1)
+      for t in [CGFloat(-0.2), 0, 0.05, 0.3, 0.7, 1, 1.2] {
+        #expect(none.state(at: t).cameraOpacity == 1)
+      }
+    }
   }
 
   @Test func theFallbacksDoNotFadeTheWholeShape() throws {
     for kind in [AnimationKind.slideFade, .fade] {
       let track = try #require(track(kind))
       #expect(track.fadePortion == 0)
-      #expect(track.state(at: 0).opacity == 1)
-      #expect(track.state(at: 0.5).opacity == 1)
+      #expect(track.state(at: 0).cameraOpacity == 1)
+      #expect(track.state(at: 0.5).cameraOpacity == 1)
     }
   }
 
@@ -236,7 +270,7 @@ struct PanelAnimatorTests {
       #expect(state.cornerRadii.bottomRight >= previous.cornerRadii.bottomRight)
       #expect(state.blackOpacity <= previous.blackOpacity)
       #expect(state.glassOpacity >= previous.glassOpacity)
-      #expect(state.opacity >= previous.opacity)
+      #expect(state.cameraOpacity >= previous.cameraOpacity)
       previous = state
     }
   }
@@ -246,12 +280,12 @@ struct PanelAnimatorTests {
     let past = morph.state(at: 1.1)
     #expect(past.blackOpacity == 0)
     #expect(past.glassOpacity == 1)
-    #expect(past.opacity == 1)
+    #expect(past.cameraOpacity == 1)
     #expect(past.cornerRadii.topLeft >= 0 && past.cornerRadii.bottomRight >= 0)
     let before = morph.state(at: -0.1)
     #expect(before.blackOpacity == 1)
     #expect(before.glassOpacity == 0)
-    #expect(before.opacity == 0)
+    #expect(before.cameraOpacity == 0)
   }
 
   @Test func theSlideStartsJustOffTheLeftEdgeOfTheScreen() throws {

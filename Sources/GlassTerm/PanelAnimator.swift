@@ -97,25 +97,28 @@ struct ShapeState: Equatable {
   var blackOpacity: CGFloat
   /// 1 is the Liquid Glass of the panel, 0 is none.
   var glassOpacity: CGFloat
-  /// How visible the whole shape is, black and glass together: 1 is fully, 0 is not at all.
-  var opacity: CGFloat = 1
+  /// How visible the whole shape is, black and glass together: 1 is fully, 0 is not at all. It is
+  /// multiplied into the two alphas above, which cross-dissolve along the track.
+  var cameraOpacity: CGFloat = 1
 }
 
 /// The shape between its first and its last state, for a progress `t` from 0 to 1.
 struct ShapeTrack: Equatable {
   let start: ShapeState
   let end: ShapeState
-  /// The fraction of the track, from `start`, over which `opacity` goes from the start's to the
-  /// end's: it is the end's from there on. 0 means over the whole track, as everything else.
+  /// The fraction of the track, from `start`, over which `cameraOpacity` goes from the start's to
+  /// the end's: it is the end's from there on. 0 (or less) means over the whole track, as every
+  /// other value.
   var fadePortion: CGFloat = 0
 
-  /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic (the
-  /// overall opacity reaches the end's at `fadePortion`). A spring can overshoot `t` a little
-  /// past 1: the rectangle then goes a little past the panel, while the opacities stay within
-  /// 0...1 and the radii within 0...
+  /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic. The
+  /// camera opacity is a function of `t` alone, `min(1, t / fadePortion)` for a fade, so it is the
+  /// same at the same `t` going either way, and a reverse started partway has no jump. A spring
+  /// can overshoot `t` a little past 1: the rectangle then goes a little past the panel, while
+  /// the opacities stay within 0...1 and the radii within 0...
   func state(at t: CGFloat) -> ShapeState {
     func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a * (1 - t) + b * t }
-    let fadeT = fadePortion > 0 ? t / fadePortion : t
+    let fadeT = min(1, max(0, fadePortion > 0 ? t / fadePortion : t))
     return ShapeState(
       rect: NSRect(
         x: mix(start.rect.minX, end.rect.minX), y: mix(start.rect.minY, end.rect.minY),
@@ -128,7 +131,8 @@ struct ShapeTrack: Equatable {
         bottomRight: max(0, mix(start.cornerRadii.bottomRight, end.cornerRadii.bottomRight))),
       blackOpacity: min(1, max(0, mix(start.blackOpacity, end.blackOpacity))),
       glassOpacity: min(1, max(0, mix(start.glassOpacity, end.glassOpacity))),
-      opacity: min(1, max(0, start.opacity * (1 - fadeT) + end.opacity * fadeT)))
+      cameraOpacity: min(
+        1, max(0, start.cameraOpacity + (end.cameraOpacity - start.cameraOpacity) * fadeT)))
   }
 }
 
@@ -205,8 +209,8 @@ final class PanelAnimator {
   /// The shape's first and last state for `kind`: `nil` for `.none`, and for a `.morph` with no
   /// cutout. The morph starts as a small black capsule (a radius of half its height), the
   /// `dotSize`, at the cutout's centre, invisible: it fades in over the first `fadePortion` of
-  /// the track (not at all with 0). It ends as the panel's glass, with the panel's own four
-  /// radii. The slide starts just off the left edge of the screen.
+  /// the track (not at all with 0 or less; more than 1 is taken as 1). It ends as the panel's
+  /// glass, with the panel's own four radii. The slide starts just off the left edge of the screen.
   nonisolated static func track(
     kind: AnimationKind, cutout: NSRect?, panelFrame: NSRect, panelCornerRadii: CornerRadii,
     screenFrame: NSRect, dotSize: CGSize = Config.cameraDotSize,
@@ -222,7 +226,7 @@ final class PanelAnimator {
       return ShapeTrack(
         start: ShapeState(
           rect: dot, cornerRadii: CornerRadii(dot.height / 2), blackOpacity: 1, glassOpacity: 0,
-          opacity: portion > 0 ? 0 : 1),
+          cameraOpacity: portion > 0 ? 0 : 1),
         end: end, fadePortion: portion)
     case .slideFade:
       var start = end
@@ -398,10 +402,10 @@ final class PanelAnimator {
     black.frame = rect
     (black.layer?.mask as? CAShapeLayer)?.path = state.cornerRadii.path(
       in: CGRect(origin: .zero, size: rect.size))
-    black.alphaValue = state.blackOpacity * state.opacity
+    black.alphaValue = state.blackOpacity * state.cameraOpacity
     glass.frame = rect
     glass.radii = state.cornerRadii
-    glass.alphaValue = state.glassOpacity * state.opacity
+    glass.alphaValue = state.glassOpacity * state.cameraOpacity
     CATransaction.commit()
   }
 
