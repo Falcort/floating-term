@@ -63,6 +63,9 @@ class TerminalPanel: NSPanel {
     isOpaque = false
     backgroundColor = .clear
     hasShadow = true
+    // No system animation when the panel is ordered in or out: the system's fade (about 0.2 s, at a
+    // window alpha below 1) would switch the glass off (plan #23). The animation is the shape's.
+    animationBehavior = .none
     // NSPanel hides itself when the app is not active, and this app never is.
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
@@ -333,7 +336,9 @@ class TerminalPanel: NSPanel {
 
   /// The shape arrived: the real panel takes over. Its window goes to alpha 1 and the shape window
   /// is taken away in the same turn, so no frame shows both at full strength and none shows
-  /// neither, and only the terminal's content fades in. The shape ended exactly on the panel's frame
+  /// neither, and only the terminal's content fades in. The shape window has no system animation
+  /// (`animationBehavior = .none`): by default macOS would fade it out over about 0.2 s, over the
+  /// panel's glass and at a window alpha below 1, which is a blink. The shape ended exactly on the panel's frame
   /// and radii, and both are glass at alpha 1: a window alpha below 1 would have switched the
   /// panel's glass off (plan #23), which is what the old cross-dissolve of the two window alphas did.
   private func finishShow(_ token: Int) {

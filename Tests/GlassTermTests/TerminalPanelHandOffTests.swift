@@ -192,6 +192,42 @@ extension TerminalHostTests {
     }
   }
 
+  // MARK: A press during the text's fade
+
+  /// After the shape has gone, the text still fades in for `Config.fallbackAnimationDuration` and the
+  /// phase is still `.opening`. A press then must close like any other hide: the shape window up at
+  /// `t = 1` on the panel's frame before the panel orders out, then a play from 1 to 0.
+  @Test func aPressDuringTheTextsFadeClosesLikeAnyOtherHide() throws {
+    for kind in shapeKinds {
+      let rig = try makeRig(kind)
+      rig.panel.toggle()
+      rig.clock.fire(0)  // the shape arrives: the hand-off runs, the text starts to fade in
+      #expect(rig.panel.phase == .opening)
+      let animator = rig.panel.shapeAnimator
+      #expect(animator.progress == 1)
+      rig.timeline.events.removeAll()
+      let pending = rig.clock.pending.count
+
+      rig.panel.toggle()  // pressed before the fade settles
+      #expect(rig.panel.phase == .closing)
+      #expect(rig.timeline.events == ["shape:up", "panel:out"])  // the shape up, then the panel out
+      #expect(animator.progress == 1)  // the play starts at t = 1...
+      #expect(rig.clock.pending.count == pending + 1)  // ...with its own watchdog
+      // The shape is drawn on the panel's frame, at full opacity.
+      let glass = animator.glass
+      let screen = try #require(rig.panel.screen ?? NSScreen.main)
+      let expected = rig.panel.frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+      #expect(abs(glass.frame.width - expected.width) <= 1)
+      #expect(glass.alphaValue == 1)
+
+      settle(rig)  // the older settle does nothing, the play's watchdog ends it
+      #expect(rig.panel.phase == .hidden)
+      #expect(rig.timeline.events.last == "shape:out")
+      expectNoVeil(rig)
+      finishRig(rig)
+    }
+  }
+
   // MARK: A display change during an opening
 
   /// `show()` puts the terminal's content at 0. When a screen change cuts the opening short, the

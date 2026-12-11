@@ -347,6 +347,8 @@ struct PanelAnimatorTests {
     #expect(!window.collectionBehavior.contains(.stationary))
     #expect(!window.isOpaque)
     #expect(window.hasShadow)  // the panel's own shadow, so that none pops at the hand-off
+    // The system fades a window out over about 0.2 s at a window alpha below 1 unless told not to.
+    #expect(window.animationBehavior == NSWindow.AnimationBehavior.none)
     #expect(!window.isVisible)
   }
 
@@ -360,6 +362,18 @@ struct PanelAnimatorTests {
     let window = animator.shapeWindow
     animator.warmUp()
     #expect(animator.shapeWindow === window)  // built once
+  }
+
+  /// By default macOS fades a window out over about 0.2 s (measured: still in the on-screen list for
+  /// 220 ms after `orderOut`, its alpha falling to 0) at a window alpha below 1, which switches the
+  /// glass off. At the hand-off the shape window then spends that time over the panel's glass as a
+  /// veil: the blink. A hide that comes within the fade finds the shape window still fading.
+  @Test func neitherThePanelNorTheShapeWindowIsAnimatedByTheSystem() {
+    _ = NSApplication.shared
+    let panel = TerminalPanel()
+    #expect(panel.animationBehavior == NSWindow.AnimationBehavior.none)
+    #expect(panel.shapeAnimator.shapeWindow?.animationBehavior == NSWindow.AnimationBehavior.none)
+    #expect(panel.shapeAnimator.makeWindow().animationBehavior == NSWindow.AnimationBehavior.none)
   }
 
   @Test func thePanelAndTheShapeWindowShareTheirSpacesBehaviour() {

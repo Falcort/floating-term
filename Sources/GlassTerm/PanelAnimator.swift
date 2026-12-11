@@ -310,6 +310,11 @@ final class PanelAnimator {
     // The panel has a shadow, so the shape has the same one: otherwise it would pop in at the
     // hand-off on a show and out on a hide. It follows the glass drawn in the window.
     window.hasShadow = true
+    // No system animation when the window is ordered in or out. By default macOS fades a window out
+    // over about 0.2 s, at a window alpha below 1, which on screen switches its glass off (plan #23):
+    // at the hand-off that is a blink over the panel's glass, and a hide that comes within the
+    // fade finds the shape window still fading.
+    window.animationBehavior = .none
     window.ignoresMouseEvents = true
     window.hidesOnDeactivate = false
     window.isReleasedWhenClosed = false
