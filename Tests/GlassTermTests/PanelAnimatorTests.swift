@@ -210,8 +210,8 @@ struct PanelAnimatorTests {
     let fromTheCamera = drawn(0.1)
     #expect(up == down)
     #expect(up == fromTheCamera)
-    // Half faded in, and 0.9 of the black left in the cross-dissolve (a view's alpha is stored as
-    // a Float, so not exactly 0.45).
+    // Half faded in, and 0.9 of the black left in the cross-dissolve: a product of two
+    // floating-point values, so compared with a tolerance.
     #expect(abs(up[0] - 0.5 * 0.9) < 1e-6)
   }
 
@@ -464,13 +464,17 @@ struct PanelAnimatorTests {
     #expect(animator.black.alphaValue == 0)
     #expect(animator.glass.alphaValue == 0)
 
-    // Where the fade ends the shape is fully there: still all black, none of the glass yet.
+    // Where the fade ends the camera opacity is 1: the alphas are the cross-dissolve's own, 0.8 of
+    // black and 0.2 of glass.
     animator.apply(t: fadePortion)
     #expect(abs(animator.black.alphaValue - (1 - fadePortion)) < 1e-9)
     #expect(abs(animator.glass.alphaValue - fadePortion) < 1e-9)
-    // Halfway through it, the black capsule is half there.
+    // Halfway through it, the shape is half there: the camera opacity (0.5) is multiplied into
+    // both alphas, 0.9 of black and 0.1 of glass at this `t`, so 0.45 and 0.05. A product of
+    // floating-point values, so compared with a tolerance.
     animator.apply(t: fadePortion / 2)
-    #expect(abs(animator.black.alphaValue - 0.5 * (1 - fadePortion / 2)) < 1e-9)
+    #expect(abs(animator.black.alphaValue - 0.5 * 0.9) < 1e-6)
+    #expect(abs(animator.glass.alphaValue - 0.5 * 0.1) < 1e-6)
 
     animator.apply(t: 1)
     #expect(animator.glass.frame == panel)
