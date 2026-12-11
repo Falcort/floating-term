@@ -27,9 +27,25 @@ class TerminalPanel: NSPanel {
   /// The shape of the last show, played backwards by the hide that follows.
   private var shown: (track: ShapeTrack, screenFrame: NSRect, duration: Double)?
 
-  init(shellPath: String? = Config.shellPath, shapeAnimator: PanelAnimator = PanelAnimator()) {
+  /// Whether the panel hides when it stops being key (`Config.hidesOnFocusLoss`). A parameter,
+  /// so that tests set it.
+  let hidesOnFocusLoss: Bool
+
+  /// The display the panel was last placed on, to keep it there when the screens change.
+  private var currentDisplayID: CGDirectDisplayID?
+
+  /// The launch show, asked while no screen existed (a failed shortcut registration at launch,
+  /// whose message nothing else would show): the first screen change that brings a screen does it.
+  /// Only that case is pending: a later press of Cmd+` with no display is dropped.
+  private(set) var showPending = false
+
+  init(
+    shellPath: String? = Config.shellPath, shapeAnimator: PanelAnimator = PanelAnimator(),
+    hidesOnFocusLoss: Bool = Config.hidesOnFocusLoss
+  ) {
     terminalHost = TerminalHost(shellPath: shellPath)
     self.shapeAnimator = shapeAnimator
+    self.hidesOnFocusLoss = hidesOnFocusLoss
     // `.titled` and `.fullSizeContentView`: AppKit then creates no close, minimise or zoom
     // button, so there is nothing to hide. Adding `.closable`, `.miniaturizable` or `.resizable`
     // would create all three. `.nonactivatingPanel` lets the panel take the keyboard without
@@ -64,6 +80,16 @@ class TerminalPanel: NSPanel {
 
   /// A borderless panel never becomes key (so never gets the keyboard) unless told so.
   override var canBecomeKey: Bool { true }
+
+  /// The panel stopped being the window that takes the keyboard (another app's window was
+  /// clicked, or Cmd+Tab went to another app): it hides, if `hidesOnFocusLoss` says so. Hiding
+  /// orders the panel out, which resigns key once more, and by then the phase is `.closing`.
+  /// Nothing inside the panel resigns key: clicks, selection, Escape and the shortcuts stay in it,
+  /// and the animation's shape window is never key.
+  override func resignKey() {
+    super.resignKey()
+    if hidesOnFocusLoss, !isBeingPlaced, phase == .opening || phase == .open { hide() }
+  }
 
   /// Escape must reach the terminal (vim), never close the panel.
   override func cancelOperation(_ sender: Any?) {}
@@ -123,18 +149,39 @@ class TerminalPanel: NSPanel {
   /// frame), the bottom-left corner would be a plain 16 pt one.
   func move(to newFrame: NSRect) {
     guard Self.needsMove(from: frame, to: newFrame) else { return }
+    // Lowering the level of a panel that may be key can make it resign key for a moment: that
+    // is not focus lost, so the focus-loss hide does nothing while the panel is placed.
+    isBeingPlaced = true
+    defer { isBeingPlaced = false }
     level = .normal
     setFrame(newFrame, display: true)
     level = .floating
   }
 
+  /// `true` while `move(to:)` places the panel.
+  private(set) var isBeingPlaced = false
+
+  /// The connected screens. A test overrides it, to have none or to change them.
+  var connectedScreens: [NSScreen] { NSScreen.screens }
+
+  /// The index in `screens` of the screen under the mouse, else the main screen, else the first
+  /// one. `nil` when there is no screen at all.
+  private func indexUnderMouse(in screens: [NSScreen]) -> Int? {
+    ScreenChoice.index(
+      frames: screens.map(\.frame), mouse: NSEvent.mouseLocation,
+      mainIndex: NSScreen.main.flatMap { screens.firstIndex(of: $0) })
+  }
+
   /// The screen under the mouse, else the main screen, else the first one. `nil` when there is
   /// no screen at all.
   private func screenUnderMouse() -> NSScreen? {
-    let mouse = NSEvent.mouseLocation
-    return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-      ?? NSScreen.screens.first
+    let screens = connectedScreens
+    return indexUnderMouse(in: screens).map { screens[$0] }
   }
+
+  /// The frame the panel takes on `screen`. A test overrides it to move the visible frame, as a
+  /// Dock that hides or shows does.
+  func placementFrame(for screen: NSScreen) -> NSRect { Self.frame(in: screen.visibleFrame) }
 
   /// A step of bringing the panel up.
   enum Action: Equatable {
@@ -159,15 +206,20 @@ class TerminalPanel: NSPanel {
   /// Brings the panel up on the screen under the mouse: positions it (hidden), starts the shell
   /// if it is not running yet, and shows the panel when `showing` is true. Showing makes the
   /// panel key with the terminal as first responder, so the user types right away, without
-  /// activating the app. With no screen it does nothing and does not crash.
+  /// activating the app. With no screen it does nothing and does not crash, but a show that was
+  /// asked stays pending until a screen change brings one.
   func prepare(showing: Bool) {
     let screen = screenUnderMouse()
+    if showing { showPending = screen == nil }
     for action in Self.actions(
       hasScreen: screen != nil, shellStarted: terminalHost.shellStarts > 0, showing: showing)
     {
       switch action {
       case .position:
-        if let screen { move(to: Self.frame(in: screen.visibleFrame)) }
+        if let screen {
+          move(to: placementFrame(for: screen))
+          currentDisplayID = screen.displayID
+        }
         layoutIfNeeded()
       case .startShell:
         if let message = startupMessage {
@@ -189,6 +241,8 @@ class TerminalPanel: NSPanel {
   /// keystrokes reach the terminal while the shape plays; it fades in when the shape arrives.
   /// With no animation it is today's `prepare(showing: true)`.
   func show() {
+    // A press of Cmd+` with no display is dropped: it must not pop the panel up, and take the
+    // keyboard, when a display comes back later.
     guard let screen = screenUnderMouse() else { return }
     generation += 1
     let token = generation
@@ -196,6 +250,28 @@ class TerminalPanel: NSPanel {
     phase = .opening
     prepare(showing: false)
 
+    guard let shape = shape(on: screen) else {
+      shapeAnimator.stop()
+      shown = nil
+      alphaValue = 1
+      prepare(showing: true)
+      return
+    }
+    shown = (shape.track, screen.frame, shape.duration)
+    alphaValue = 0
+    orderFrontRegardless()
+    makeKey()
+    makeFirstResponder(terminalHost.view)
+    shapeAnimator.play(
+      track: shape.track, screenFrame: screen.frame,
+      from: wasClosing ? shapeAnimator.progress : 0, to: 1, duration: shape.duration,
+      handOff: Config.fallbackAnimationDuration
+    ) { [weak self] in self?.finishShow(token) }
+  }
+
+  /// The shape that shows and hides the panel on `screen`, and how long it plays: `nil` for no
+  /// animation. The panel must already be at its final frame there, which the shape ends at.
+  private func shape(on screen: NSScreen) -> (track: ShapeTrack, duration: Double)? {
     let cutout = PanelAnimator.cutoutRect(
       auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
       auxiliaryTopRight: screen.auxiliaryTopRightArea,
@@ -208,23 +284,8 @@ class TerminalPanel: NSPanel {
       let track = PanelAnimator.track(
         kind: kind, cutout: cutout, panelFrame: frame,
         panelCornerRadii: cornerRadii, screenFrame: screen.frame)
-    else {
-      shapeAnimator.stop()
-      shown = nil
-      alphaValue = 1
-      prepare(showing: true)
-      return
-    }
-    let duration = kind == .morph ? Config.animationDuration : Config.fallbackAnimationDuration
-    shown = (track, screen.frame, duration)
-    alphaValue = 0
-    orderFrontRegardless()
-    makeKey()
-    makeFirstResponder(terminalHost.view)
-    shapeAnimator.play(
-      track: track, screenFrame: screen.frame, from: wasClosing ? shapeAnimator.progress : 0,
-      to: 1, duration: duration, handOff: Config.fallbackAnimationDuration
-    ) { [weak self] in self?.finishShow(token) }
+    else { return nil }
+    return (track, kind == .morph ? Config.animationDuration : Config.fallbackAnimationDuration)
   }
 
   /// The radius of each corner of the panel, read from the panel once it is positioned: on
@@ -284,5 +345,46 @@ class TerminalPanel: NSPanel {
 
   func toggle() {
     if phase.afterPress == .opening { show() } else { hide() }
+  }
+
+  /// The screens changed (`NSApplication.didChangeScreenParametersNotification`, on the main
+  /// thread). What to do is `ScreenChange.reaction`.
+  func screensChanged() {
+    switch ScreenChange.reaction(
+      phase: phase, showPending: showPending, hasScreen: !connectedScreens.isEmpty)
+    {
+    case .nothing: break
+    case .showNow: prepare(showing: true)  // as at launch: no animation, with its startup message
+    case .replace: replace()
+    case .finishOpeningThenReplace:
+      finishOpeningNow()
+      replace()
+    }
+  }
+
+  /// Cuts an opening short: the shape stops, the panel is opaque and open. Bumping the generation
+  /// makes the end of the animation that was running do nothing.
+  private func finishOpeningNow() {
+    generation += 1
+    shapeAnimator.finish()
+    shapeAnimator.stop()
+    alphaValue = 1
+    phase = .open
+  }
+
+  /// Puts the open panel in its place again, with no animation, on the screen it is on if that is
+  /// still connected, else on the one under the mouse. The shape of the next hide follows it.
+  private func replace() {
+    let screens = connectedScreens
+    guard
+      let index = ScreenChoice.replacementIndex(
+        displayIDs: screens.map(\.displayID), current: currentDisplayID,
+        underMouse: indexUnderMouse(in: screens))
+    else { return }
+    let screen = screens[index]
+    currentDisplayID = screen.displayID
+    move(to: placementFrame(for: screen))
+    layoutIfNeeded()
+    shown = shape(on: screen).map { ($0.track, screen.frame, $0.duration) }
   }
 }
