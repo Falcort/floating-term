@@ -25,7 +25,8 @@ class TerminalPanel: NSPanel {
   private var generation = 0
 
   /// The shape of the last show, played backwards by the hide that follows.
-  private var shown: (track: ShapeTrack, screenFrame: NSRect, duration: Double)?
+  private var shown:
+    (track: ShapeTrack, screenFrame: NSRect, duration: Double, kind: AnimationKind)?
 
   /// Whether the panel hides when it stops being key (`Config.hidesOnFocusLoss`). A parameter,
   /// so that tests set it.
@@ -238,8 +239,8 @@ class TerminalPanel: NSPanel {
 
   /// Shows the panel: out of the camera cutout, or by the fallback. The real panel is placed as
   /// always, at its final frame, hidden by an alpha of 0, and made key at once, so that the first
-  /// keystrokes reach the terminal while the shape plays; it fades in when the shape arrives.
-  /// With no animation it is today's `prepare(showing: true)`.
+  /// keystrokes reach the terminal while the shape plays. When the shape arrives, the panel takes
+  /// over (see `finishShow`). With no animation it is today's `prepare(showing: true)`.
   func show() {
     // A press of Cmd+` with no display is dropped: it must not pop the panel up, and take the
     // keyboard, when a display comes back later.
@@ -254,11 +255,15 @@ class TerminalPanel: NSPanel {
       shapeAnimator.stop()
       shown = nil
       alphaValue = 1
+      terminalHost.view.alphaValue = 1
       prepare(showing: true)
       return
     }
-    shown = (shape.track, screen.frame, shape.duration)
+    shown = (shape.track, screen.frame, shape.duration, shape.kind)
     alphaValue = 0
+    // The morph's hand-off keeps the panel's window at alpha 1 once it takes over, so that its
+    // glass stays glass; only the terminal's content fades in, from here on invisible.
+    terminalHost.view.alphaValue = shape.kind == .morph ? 0 : 1
     orderFrontRegardless()
     makeKey()
     makeFirstResponder(terminalHost.view)
@@ -269,15 +274,25 @@ class TerminalPanel: NSPanel {
     ) { [weak self] in self?.finishShow(token) }
   }
 
-  /// The shape that shows and hides the panel on `screen`, and how long it plays: `nil` for no
-  /// animation. The panel must already be at its final frame there, which the shape ends at.
-  private func shape(on screen: NSScreen) -> (track: ShapeTrack, duration: Double)? {
-    let cutout = PanelAnimator.cutoutRect(
+  /// The camera cutout of `screen`, and whether Reduce Motion is on: what the kind of animation
+  /// depends on. A test overrides them to pin the morph on any machine.
+  func cutout(on screen: NSScreen) -> NSRect? {
+    PanelAnimator.cutoutRect(
       auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
       auxiliaryTopRight: screen.auxiliaryTopRightArea,
       screenFrame: screen.frame)
+  }
+
+  var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+  /// The shape that shows and hides the panel on `screen`, and how long it plays: `nil` for no
+  /// animation. The panel must already be at its final frame there, which the shape ends at.
+  private func shape(on screen: NSScreen) -> (
+    track: ShapeTrack, duration: Double, kind: AnimationKind
+  )? {
+    let cutout = cutout(on: screen)
     let kind = PanelAnimator.animationKind(
-      cutout: cutout, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      cutout: cutout, reduceMotion: reduceMotion,
       cameraEnabled: Config.cameraAnimationEnabled, duration: Config.animationDuration,
       fallbackDuration: Config.fallbackAnimationDuration)
     guard
@@ -285,7 +300,9 @@ class TerminalPanel: NSPanel {
         kind: kind, cutout: cutout, panelFrame: frame,
         panelCornerRadii: cornerRadii, screenFrame: screen.frame)
     else { return nil }
-    return (track, kind == .morph ? Config.animationDuration : Config.fallbackAnimationDuration)
+    return (
+      track, kind == .morph ? Config.animationDuration : Config.fallbackAnimationDuration, kind
+    )
   }
 
   /// The radius of each corner of the panel, read from the panel once it is positioned: on
@@ -300,11 +317,33 @@ class TerminalPanel: NSPanel {
     return CornerRadii(Config.cornerRadiusOverride ?? Config.fallbackCornerRadius)
   }
 
-  /// The shape arrived: a cross-dissolve hands over to the real panel. The shape window fades
-  /// out as the panel fades in, over the same time: it sits above the panel, and its glass shows
-  /// what is behind it, so taking it away at once would make the text pop in.
+  /// The shape arrived: the real panel takes over.
+  ///
+  /// **The morph**: the panel's window goes to alpha 1 and the shape window is taken away in the
+  /// same turn, so no frame shows both at full strength and none shows neither, and only the
+  /// terminal's content fades in. The shape ended exactly on the panel's frame and radii, and both
+  /// are glass at alpha 1: a window alpha below 1 would have switched the panel's glass off
+  /// (plan #23), which is what the old cross-dissolve of the two window alphas did.
+  ///
+  /// **The fallbacks** (slide, fades): unchanged for now, a cross-dissolve of the two window alphas,
+  /// the shape window fading out as the panel fades in, over the same time.
   private func finishShow(_ token: Int) {
     guard token == generation else { return }
+    if shown?.kind == .morph {
+      alphaValue = 1
+      shapeAnimator.stop()
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = Config.fallbackAnimationDuration
+        self.terminalHost.view.animator().alphaValue = 1
+      }
+      // The state does not wait for AppKit's animation: it settles on the animator's own clock.
+      shapeAnimator.after(Config.fallbackAnimationDuration) { [weak self] in
+        guard let self, token == self.generation else { return }
+        self.terminalHost.view.alphaValue = 1
+        self.phase = self.phase.afterAnimation
+      }
+      return
+    }
     NSAnimationContext.runAnimationGroup { context in
       context.duration = Config.fallbackAnimationDuration
       self.animator().alphaValue = 1
@@ -321,15 +360,18 @@ class TerminalPanel: NSPanel {
   }
 
   /// Hides the panel. It goes at once, so that the keyboard is back in the previous app right
-  /// away; the shape then plays backwards, into the camera. The shell keeps running: it is never
-  /// terminated by hiding.
+  /// away, and the shape plays backwards, into the camera. The shape window goes up **first**, on
+  /// the panel's frame and radii (or where the opening had got to), and the panel orders out right
+  /// after, in the same turn: no frame shows the panel's glass alone, and none shows neither. The
+  /// shell keeps running: it is never terminated by hiding.
   func hide() {
     guard phase == .opening || phase == .open else { return }
     generation += 1
     let token = generation
     phase = .closing
-    orderOut(nil)
     guard let shown else {
+      orderOut(nil)
+      terminalHost.view.alphaValue = 1
       phase = .hidden
       return
     }
@@ -341,6 +383,8 @@ class TerminalPanel: NSPanel {
       self.shapeAnimator.stop()
       self.phase = self.phase.afterAnimation
     }
+    orderOut(nil)
+    terminalHost.view.alphaValue = 1
   }
 
   func toggle() {
@@ -369,6 +413,7 @@ class TerminalPanel: NSPanel {
     shapeAnimator.finish()
     shapeAnimator.stop()
     alphaValue = 1
+    terminalHost.view.alphaValue = 1
     phase = .open
   }
 
@@ -385,6 +430,6 @@ class TerminalPanel: NSPanel {
     currentDisplayID = screen.displayID
     move(to: placementFrame(for: screen))
     layoutIfNeeded()
-    shown = shape(on: screen).map { ($0.track, screen.frame, $0.duration) }
+    shown = shape(on: screen).map { ($0.track, screen.frame, $0.duration, $0.kind) }
   }
 }

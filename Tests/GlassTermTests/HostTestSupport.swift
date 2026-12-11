@@ -60,7 +60,32 @@ final class UnshownPanel: TerminalPanel {
     super.setFrame(frameRect, display: flag)
   }
 
-  override func orderFrontRegardless() { orders.append("front") }
-  override func makeKey() { orders.append("key") }
-  override func orderOut(_ sender: Any?) { orders.append("out") }
+  /// Every order and every window alpha, in one timeline with the shape window's (the test's own
+  /// `order` closure for the animator appends to the same log).
+  var log: ((String) -> Void)?
+
+  override func orderFrontRegardless() {
+    orders.append("front")
+    log?("panel:front")
+  }
+  override func makeKey() {
+    orders.append("key")
+    log?("panel:key")
+  }
+  override func orderOut(_ sender: Any?) {
+    orders.append("out")
+    log?("panel:out")
+  }
+  override var alphaValue: CGFloat {
+    didSet { log?("panel:alpha=\(alphaValue)") }
+  }
+
+  /// `true` pins the camera morph on any machine: a cutout at the top centre of the screen, and
+  /// Reduce Motion off.
+  var pinMorph = false
+  override func cutout(on screen: NSScreen) -> NSRect? {
+    guard pinMorph else { return super.cutout(on: screen) }
+    return NSRect(x: screen.frame.midX - 29.5, y: screen.frame.maxY - 40, width: 59, height: 40)
+  }
+  override var reduceMotion: Bool { pinMorph ? false : super.reduceMotion }
 }
