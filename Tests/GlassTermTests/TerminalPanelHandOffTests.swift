@@ -192,6 +192,31 @@ extension TerminalHostTests {
     }
   }
 
+  // MARK: A display change during an opening
+
+  /// `show()` puts the terminal's content at 0. When a screen change cuts the opening short, the
+  /// hand-off never runs (its generation is stale), so `finishOpeningNow` is the only thing that
+  /// makes the text visible again.
+  @Test func aScreenChangeDuringAnOpeningLeavesAnOpenPanelWithVisibleText() throws {
+    for kind in shapeKinds {
+      let rig = try makeRig(kind)
+      rig.panel.toggle()
+      #expect(rig.panel.phase == .opening)
+      #expect(rig.panel.terminalHost.view.alphaValue == 0)
+
+      rig.panel.screensChanged()  // a Dock toggle during the opening: it is finished at once
+      #expect(rig.panel.phase == .open)
+      #expect(rig.panel.alphaValue == 1)
+      #expect(rig.panel.terminalHost.view.alphaValue == 1)
+
+      settle(rig)  // the older hand-off and watchdog do nothing
+      #expect(rig.panel.phase == .open)
+      #expect(rig.panel.terminalHost.view.alphaValue == 1)
+      expectNoVeil(rig)
+      finishRig(rig)
+    }
+  }
+
   // MARK: Reduce Motion
 
   @Test func withReduceMotionTheGlassAppearsAtOnceWithNoShapeAndOnlyTheContentFades() throws {
