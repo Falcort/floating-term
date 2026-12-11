@@ -29,8 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         + "Change Config.hotKeyKeyCode / hotKeyModifiers.\r\n"
     }
 
-    // The login item, before the panel: only the installed app touches it, and a failure adds one
-    // line (the error code only) to the message that shows with the first panel.
+    // The login item, before the panel: only the installed app touches it. It may add one line to
+    // the message that shows with the first panel: an error code, a register that returned no error
+    // while the status says the item isn't there, or a request for the user's OK in System
+    // Settings (not a failure).
     startupMessage +=
       LoginItem.apply(
         launchAtLogin: Config.launchAtLogin, service: MainAppLoginItem(),
