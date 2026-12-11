@@ -46,9 +46,9 @@ line instead, with an error code or the status that macOS gave.
 ## Displays
 
 The panel opens on the display where the mouse is, left side, full height, 40 % of the width, with a
-margin of 8 points. On a display with a camera housing, a small dark shape grows out of the camera
-into the panel, and goes back into it when you hide the panel; elsewhere the panel slides in from
-the left with a fade. With Reduce Motion on, it is a plain fade. While the panel is open it follows
+margin of 8 points. On a display with a camera housing, a shape of Liquid Glass grows out of the
+camera into the panel, and goes back into it when you hide the panel; elsewhere the panel slides in
+from the left with a fade. With Reduce Motion on, it is a plain fade. While the panel is open it follows
 the displays: when the Dock shows or hides, or a display is plugged in or out, it fits itself again
 (on the Mac's display if the one it was on is gone).
 
@@ -71,8 +71,6 @@ then run `scripts/build-app.sh`** to apply it.
 | `minFontSize` | `9` | Smallest font size that Cmd+- reaches. |
 | `maxFontSize` | `28` | Largest font size that Cmd++ reaches. |
 | `animationDuration` | `0.35` | Seconds of the camera animation; `0` means no animation. |
-| `cameraDotSize` | `12 × 8` | Size in points of the small shape at the camera. |
-| `cameraFadePortion` | `0.2` | Share of the way out of the camera over which the shape fades. |
 | `fallbackAnimationDuration` | `0.15` | Seconds of the slide and fade, and of Reduce Motion's fade. |
 | `animationWatchdogMargin` | `0.5` | Seconds an animation may overrun before it is finished by hand. |
 | `cameraAnimationEnabled` | `true` | `false` always uses the slide and fade. |

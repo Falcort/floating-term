@@ -3,7 +3,7 @@ import QuartzCore
 
 /// How the panel shows and hides.
 enum AnimationKind: Equatable {
-  /// A small black capsule grows out of the camera into the panel, turning into glass.
+  /// A glass shape grows out of the camera cutout into the panel, and shrinks back into it.
   case morph
   /// A glass shape slides in from the left edge of the screen while it fades in.
   case slideFade
@@ -57,68 +57,30 @@ struct CornerRadii: Equatable {
 
   /// The largest of the four.
   var largest: CGFloat { max(max(topLeft, topRight), max(bottomLeft, bottomRight)) }
-
-  /// The path of a rectangle with these corners, in a layer's coordinates (origin at the bottom
-  /// left, as AppKit's layers have it). A radius never exceeds half the shorter side.
-  func path(in rect: CGRect) -> CGPath {
-    let limit = min(rect.width, rect.height) / 2
-    let tl = min(topLeft, limit)
-    let tr = min(topRight, limit)
-    let bl = min(bottomLeft, limit)
-    let br = min(bottomRight, limit)
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.minX + bl, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX - br, y: rect.minY))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
-      tangent2End: CGPoint(x: rect.maxX, y: rect.minY + br), radius: br)
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - tr))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
-      tangent2End: CGPoint(x: rect.maxX - tr, y: rect.maxY), radius: tr)
-    path.addLine(to: CGPoint(x: rect.minX + tl, y: rect.maxY))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.minX, y: rect.maxY),
-      tangent2End: CGPoint(x: rect.minX, y: rect.maxY - tl), radius: tl)
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + bl))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.minX, y: rect.minY),
-      tangent2End: CGPoint(x: rect.minX + bl, y: rect.minY), radius: bl)
-    path.closeSubpath()
-    return path
-  }
 }
 
 /// One frame of the shape that the animation draws.
 struct ShapeState: Equatable {
   var rect: NSRect
   var cornerRadii: CornerRadii
-  /// 1 is a solid black shape, 0 is none.
-  var blackOpacity: CGFloat
-  /// 1 is the Liquid Glass of the panel, 0 is none.
+  /// 1 is the Liquid Glass of the panel, 0 is none. **Below 1 the glass is switched off**: macOS
+  /// then draws a plain translucent veil, with the backdrop sharp (plan #23, measured on screen,
+  /// for a view alpha and for a window alpha alike). The morph keeps it at 1 all along; only the
+  /// slide and the fades, which fade the glass in, go through values below 1.
   var glassOpacity: CGFloat
-  /// How visible the whole shape is, black and glass together: 1 is fully, 0 is not at all. It is
-  /// multiplied into the two alphas above, which cross-dissolve along the track.
-  var cameraOpacity: CGFloat = 1
 }
 
 /// The shape between its first and its last state, for a progress `t` from 0 to 1.
 struct ShapeTrack: Equatable {
   let start: ShapeState
   let end: ShapeState
-  /// The fraction of the track, from `start`, over which `cameraOpacity` goes from the start's to
-  /// the end's: it is the end's from there on. 0 (or less) means over the whole track, as every
-  /// other value.
-  var fadePortion: CGFloat = 0
 
-  /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic. The
-  /// camera opacity is a function of `t` alone, `min(1, t / fadePortion)` for a fade, so it is the
-  /// same at the same `t` going either way, and a reverse started partway has no jump. A spring
-  /// can overshoot `t` a little past 1: the rectangle then goes a little past the panel, while
-  /// the opacities stay within 0...1 and the radii within 0...
+  /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic and a
+  /// function of `t` alone: it is the same at the same `t` going either way, and a reverse
+  /// started partway has no jump. A spring can overshoot `t` a little past 1: the rectangle then
+  /// goes a little past the panel, while the opacity stays within 0...1 and the radii within 0...
   func state(at t: CGFloat) -> ShapeState {
     func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a * (1 - t) + b * t }
-    let fadeT = min(1, max(0, fadePortion > 0 ? t / fadePortion : t))
     return ShapeState(
       rect: NSRect(
         x: mix(start.rect.minX, end.rect.minX), y: mix(start.rect.minY, end.rect.minY),
@@ -129,10 +91,7 @@ struct ShapeTrack: Equatable {
         topRight: max(0, mix(start.cornerRadii.topRight, end.cornerRadii.topRight)),
         bottomLeft: max(0, mix(start.cornerRadii.bottomLeft, end.cornerRadii.bottomLeft)),
         bottomRight: max(0, mix(start.cornerRadii.bottomRight, end.cornerRadii.bottomRight))),
-      blackOpacity: min(1, max(0, mix(start.blackOpacity, end.blackOpacity))),
-      glassOpacity: min(1, max(0, mix(start.glassOpacity, end.glassOpacity))),
-      cameraOpacity: min(
-        1, max(0, start.cameraOpacity + (end.cameraOpacity - start.cameraOpacity) * fadeT)))
+      glassOpacity: min(1, max(0, mix(start.glassOpacity, end.glassOpacity))))
   }
 }
 
@@ -159,7 +118,7 @@ enum Spring {
 
 /// Draws the animation of the panel showing and hiding. The real panel keeps its final frame the
 /// whole time (the terminal never reflows): a separate, click-through window covering the screen
-/// draws a shape that goes between its start and the panel, and the panel fades in over it.
+/// draws a shape that goes between its start and the panel, and the panel takes over from it.
 @MainActor
 final class PanelAnimator {
   // MARK: Pure decisions
@@ -197,37 +156,30 @@ final class PanelAnimator {
     return fallbackDuration > 0 ? .slideFade : .none
   }
 
-  /// The small capsule at the camera: `size`, kept inside the cutout, centred on the cutout's
-  /// centre. The cutout is the whole reserved zone, larger than the camera's hole in it.
-  nonisolated static func cameraDot(in cutout: NSRect, size: CGSize) -> NSRect {
-    let width = min(max(size.width, 0), cutout.width)
-    let height = min(max(size.height, 0), cutout.height)
-    return NSRect(
-      x: cutout.midX - width / 2, y: cutout.midY - height / 2, width: width, height: height)
+  /// Where the morph starts and ends: a shape of no size at the cutout's centre. It is inside the
+  /// cutout, which the display has no pixels in, so it can't be seen there, and it grows from it.
+  nonisolated static func cameraPoint(in cutout: NSRect) -> NSRect {
+    NSRect(x: cutout.midX, y: cutout.midY, width: 0, height: 0)
   }
 
   /// The shape's first and last state for `kind`: `nil` for `.none`, and for a `.morph` with no
-  /// cutout. The morph starts as a small black capsule (a radius of half its height), the
-  /// `dotSize`, at the cutout's centre, invisible: it fades in over the first `fadePortion` of
-  /// the track (not at all with 0 or less; more than 1 is taken as 1). It ends as the panel's
-  /// glass, with the panel's own four radii. The slide starts just off the left edge of the screen.
+  /// cutout. The morph starts as a shape of no size at the cutout's centre and ends as the panel's
+  /// glass, with the panel's own four radii. It appears and disappears **by size**, not by
+  /// opacity: its glass is at alpha 1 all along, since an alpha below 1 switches the glass off.
+  /// The slide starts just off the left edge of the screen, and the slide and the fade fade their
+  /// glass in (the fallbacks, 0.15 s).
   nonisolated static func track(
     kind: AnimationKind, cutout: NSRect?, panelFrame: NSRect, panelCornerRadii: CornerRadii,
-    screenFrame: NSRect, dotSize: CGSize = Config.cameraDotSize,
-    fadePortion: CGFloat = Config.cameraFadePortion
+    screenFrame: NSRect
   ) -> ShapeTrack? {
-    let end = ShapeState(
-      rect: panelFrame, cornerRadii: panelCornerRadii, blackOpacity: 0, glassOpacity: 1)
+    let end = ShapeState(rect: panelFrame, cornerRadii: panelCornerRadii, glassOpacity: 1)
     switch kind {
     case .morph:
       guard let cutout else { return nil }
-      let dot = cameraDot(in: cutout, size: dotSize)
-      let portion = min(max(fadePortion, 0), 1)
       return ShapeTrack(
         start: ShapeState(
-          rect: dot, cornerRadii: CornerRadii(dot.height / 2), blackOpacity: 1, glassOpacity: 0,
-          cameraOpacity: portion > 0 ? 0 : 1),
-        end: end, fadePortion: portion)
+          rect: cameraPoint(in: cutout), cornerRadii: CornerRadii(0), glassOpacity: 1),
+        end: end)
     case .slideFade:
       var start = end
       start.rect.origin.x = screenFrame.minX - panelFrame.width
@@ -276,16 +228,6 @@ final class PanelAnimator {
     let view = ShapeGlass(frame: .zero)
     view.style = Config.glassStyle
     view.tintColor = Config.glassTint
-    return view
-  }()
-
-  /// The black shape, under the glass: a layer with a path mask, since a layer's own corner
-  /// radius is the same on every corner.
-  let black: NSView = {
-    let view = NSView(frame: .zero)
-    view.wantsLayer = true
-    view.layer?.backgroundColor = NSColor.black.cgColor
-    view.layer?.mask = CAShapeLayer()
     return view
   }()
 
@@ -374,7 +316,9 @@ final class PanelAnimator {
       defer: false)
     window.isOpaque = false
     window.backgroundColor = .clear
-    window.hasShadow = false
+    // The panel has a shadow, so the shape has the same one: otherwise it would pop in at the
+    // hand-off on a show and out on a hide. It follows the glass drawn in the window.
+    window.hasShadow = true
     window.ignoresMouseEvents = true
     window.hidesOnDeactivate = false
     window.isReleasedWhenClosed = false
@@ -383,7 +327,6 @@ final class PanelAnimator {
     // Exactly the panel's, which Step 4 proved over full-screen apps and on every Space.
     window.collectionBehavior = TerminalPanel.collectionBehavior
     let content = NSView(frame: .zero)
-    content.addSubview(black)
     content.addSubview(glass)
     window.contentView = content
     return window
@@ -399,14 +342,12 @@ final class PanelAnimator {
     let rect = state.rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    black.frame = rect
-    (black.layer?.mask as? CAShapeLayer)?.path = state.cornerRadii.path(
-      in: CGRect(origin: .zero, size: rect.size))
-    black.alphaValue = state.blackOpacity * state.cameraOpacity
     glass.frame = rect
     glass.radii = state.cornerRadii
-    glass.alphaValue = state.glassOpacity * state.cameraOpacity
+    glass.alphaValue = state.glassOpacity
     CATransaction.commit()
+    // The window's shadow follows what is drawn in it: it has to be recomputed as the shape moves.
+    window?.invalidateShadow()
   }
 
   /// Plays the shape from where it is (`from`) to `to`, with a spring that takes `duration`

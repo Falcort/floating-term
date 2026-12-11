@@ -119,78 +119,65 @@ struct PanelAnimatorTests {
   /// rounded display corner, is the larger one.
   private let radii = CornerRadii(topLeft: 16, topRight: 16, bottomLeft: 27.13, bottomRight: 16)
 
-  // The camera end of the morph, pinned here whatever `Config` says: a 12 x 8 pt capsule that
-  // fades in over the first fifth of the way. Centred on the cutout's centre (756, 973).
-  private let dotSize = CGSize(width: 12, height: 8)
-  private let dot = NSRect(x: 750, y: 969, width: 12, height: 8)
-  private let fadePortion: CGFloat = 0.2
+  // The camera end of the morph: a shape of no size at the cutout's centre (756, 973).
+  private let cameraPoint = NSRect(x: 756, y: 973, width: 0, height: 0)
 
   private func track(_ kind: AnimationKind) -> ShapeTrack? {
     PanelAnimator.track(
-      kind: kind, cutout: cutout, panelFrame: panel, panelCornerRadii: radii, screenFrame: screen,
-      dotSize: dotSize, fadePortion: fadePortion)
+      kind: kind, cutout: cutout, panelFrame: panel, panelCornerRadii: radii, screenFrame: screen)
   }
 
-  @Test func theMorphStartsAsASmallBlackCapsuleAtTheCutoutsCentreAndEndsAsThePanelsGlass() throws {
+  @Test func theMorphStartsAsAShapeOfNoSizeAtTheCutoutsCentreAndEndsAsThePanelsGlass() throws {
     let morph = try #require(track(.morph))
-    #expect(morph.start.rect == dot)
-    // Not the zone's rect: the camera is a small hole in the middle of it.
+    #expect(morph.start.rect == cameraPoint)
     #expect(morph.start.rect.midX == cutout.midX)
     #expect(morph.start.rect.midY == cutout.midY)
-    #expect(morph.start.cornerRadii == CornerRadii(dot.height / 2))  // a capsule
-    #expect(morph.start.blackOpacity == 1)
-    #expect(morph.start.glassOpacity == 0)
-    #expect(morph.start.cameraOpacity == 0)  // it fades in
+    #expect(morph.start.cornerRadii == CornerRadii(0))
     #expect(morph.end.rect == panel)
     #expect(morph.end.cornerRadii == radii)
-    #expect(morph.end.blackOpacity == 0)
     #expect(morph.end.glassOpacity == 1)
-    #expect(morph.end.cameraOpacity == 1)
-    #expect(morph.fadePortion == fadePortion)
   }
 
-  @Test func theMorphTakesTheCameraEndFromConfigByDefault() throws {
-    let morph = try #require(
-      PanelAnimator.track(
-        kind: .morph, cutout: cutout, panelFrame: panel, panelCornerRadii: radii,
-        screenFrame: screen))
-    #expect(morph.start.rect == PanelAnimator.cameraDot(in: cutout, size: Config.cameraDotSize))
-    #expect(morph.fadePortion == min(max(Config.cameraFadePortion, 0), 1))
-    // Whatever the settings, the dot is inside the reserved zone.
-    #expect(cutout.contains(morph.start.rect))
-  }
-
-  @Test func theDotIsKeptInsideTheCutoutAndNeverNegative() {
-    #expect(PanelAnimator.cameraDot(in: cutout, size: CGSize(width: 100, height: 100)) == cutout)
-    let none = PanelAnimator.cameraDot(in: cutout, size: CGSize(width: -3, height: -3))
-    #expect(none.size == .zero)
-    #expect(none.midX == cutout.midX && none.midY == cutout.midY)
-    // Half points are kept: an odd width sits half a point off the whole ones.
-    let odd = PanelAnimator.cameraDot(in: cutout, size: CGSize(width: 11, height: 8))
-    #expect(odd == NSRect(x: 750.5, y: 969, width: 11, height: 8))
-  }
-
-  @Test func theShapeFadesInOverTheFirstPartOfTheMorphAndIsOpaqueFromThen() throws {
-    let morph = try #require(track(.morph))
-    #expect(morph.state(at: 0).cameraOpacity == 0)  // nothing visible at the camera
-    #expect(morph.state(at: fadePortion).cameraOpacity == 1)
-    #expect(morph.state(at: fadePortion / 2).cameraOpacity == 0.5)
-    var previous: CGFloat = 0
-    for step in 0...100 {
-      let t = CGFloat(step) / 100
-      let cameraOpacity = morph.state(at: t).cameraOpacity
-      #expect(cameraOpacity >= previous)  // monotonic: the way out of a closing is the way back
-      #expect(cameraOpacity == min(1, t / fadePortion))  // a function of t alone
-      if t >= fadePortion { #expect(cameraOpacity == 1) }
-      previous = cameraOpacity
+  @Test func theCameraPointIsTheCutoutsCentreWhateverItsSize() {
+    for zone in [
+      cutout, NSRect(x: 100.5, y: 20, width: 33, height: 7),
+      NSRect(x: -5, y: 3, width: 1, height: 1),
+    ] {
+      let point = PanelAnimator.cameraPoint(in: zone)
+      #expect(point.size == .zero)
+      #expect(point.midX == zone.midX && point.midY == zone.midY)
     }
   }
 
-  @Test func theCameraOpacityStaysWithinZeroAndOneLikeTheOtherAlphas() throws {
+  /// An opacity below 1 switches the glass off (plan #23, measured on screen), so the morph keeps
+  /// it at 1 at every `t`, and has no black under it.
+  @Test func theMorphIsGlassAtFullOpacityAtEveryT() throws {
     let morph = try #require(track(.morph))
-    // A spring's overshoot can ask for a t below 0 or above 1.
-    #expect(morph.state(at: -0.3).cameraOpacity == 0)
-    #expect(morph.state(at: 1.3).cameraOpacity == 1)
+    #expect(morph.start.glassOpacity == 1)
+    #expect(morph.end.glassOpacity == 1)
+    for t in [CGFloat(0), 0.05, 0.25, 0.5, 1] { #expect(morph.state(at: t).glassOpacity == 1) }
+    for step in -10...130 {
+      #expect(morph.state(at: CGFloat(step) / 100).glassOpacity == 1)  // a spring can overshoot
+    }
+  }
+
+  @Test func theShapeIsNothingAtTheCameraAndStaysInsideTheCutoutNearIt() throws {
+    let morph = try #require(track(.morph))
+    // Invisible at t = 0: no size, at the cutout's centre.
+    #expect(morph.state(at: 0).rect.size == .zero)
+    #expect(morph.state(at: 0).rect.midX == cutout.midX)
+    // The display has no pixels in the cutout, so what is inside it can't be seen: the shape
+    // stays inside it for the first fiftieth of the track.
+    for t in [CGFloat(0), 0.005, 0.01, 0.02] {
+      #expect(cutout.contains(morph.state(at: t).rect))
+    }
+    // And it grows from there: bigger at every step.
+    var previous = morph.state(at: 0).rect.width
+    for step in 1...50 {
+      let width = morph.state(at: CGFloat(step) / 100).rect.width
+      #expect(width > previous)
+      previous = width
+    }
   }
 
   @Test func theSameTAlwaysDrawsTheSameShapeWhicheverWayItIsReached() throws {
@@ -199,7 +186,7 @@ struct PanelAnimatorTests {
     animator.configure(track: try #require(track(.morph)), screenFrame: screen)
     func drawn(_ t: Double) -> [CGFloat] {
       animator.apply(t: t)
-      return [animator.black.alphaValue, animator.glass.alphaValue, animator.black.frame.minX]
+      return [animator.glass.alphaValue, animator.glass.frame.minX, animator.glass.frame.width]
     }
     // An opening reaches 0.1 from below, a closing from above, and a reverse started partway
     // (the shape was at 0.6, a press turned it around) from wherever it was.
@@ -210,43 +197,7 @@ struct PanelAnimatorTests {
     let fromTheCamera = drawn(0.1)
     #expect(up == down)
     #expect(up == fromTheCamera)
-    // Half faded in, and 0.9 of the black left in the cross-dissolve: a product of two
-    // floating-point values, so compared with a tolerance.
-    #expect(abs(up[0] - 0.5 * 0.9) < 1e-6)
-  }
-
-  @Test func theFadeOfTheMorphIsOffWithAPortionOfZeroAndKeptWithinTheTrack() throws {
-    func morph(_ portion: CGFloat) throws -> ShapeTrack {
-      try #require(
-        PanelAnimator.track(
-          kind: .morph, cutout: cutout, panelFrame: panel, panelCornerRadii: radii,
-          screenFrame: screen, dotSize: dotSize, fadePortion: portion))
-    }
-    let off = try morph(0)
-    #expect(off.start.cameraOpacity == 1)
-    #expect(off.state(at: 0).cameraOpacity == 1)
-    // A portion past the whole track would never reach full opacity at the panel.
-    let past = try morph(3)
-    #expect(past.fadePortion == 1)
-    #expect(past.state(at: 1).cameraOpacity == 1)
-    // At or below 0 there is no fade at all: the shape is as visible at the camera as anywhere.
-    for portion in [CGFloat(-1), -0.0001, 0] {
-      let none = try morph(portion)
-      #expect(none.fadePortion == 0)
-      #expect(none.start.cameraOpacity == 1)
-      for t in [CGFloat(-0.2), 0, 0.05, 0.3, 0.7, 1, 1.2] {
-        #expect(none.state(at: t).cameraOpacity == 1)
-      }
-    }
-  }
-
-  @Test func theFallbacksDoNotFadeTheWholeShape() throws {
-    for kind in [AnimationKind.slideFade, .fade] {
-      let track = try #require(track(kind))
-      #expect(track.fadePortion == 0)
-      #expect(track.state(at: 0).cameraOpacity == 1)
-      #expect(track.state(at: 0.5).cameraOpacity == 1)
-    }
+    #expect(up[0] == 1)  // glass, at full opacity, the whole way
   }
 
   @Test func theTrackIsExactAtItsEnds() throws {
@@ -264,30 +215,25 @@ struct PanelAnimatorTests {
       let state = morph.state(at: CGFloat(step) / 100)
       #expect(state.rect.width >= previous.rect.width)
       #expect(state.rect.height >= previous.rect.height)
-      #expect(state.rect.minX <= previous.rect.minX)  // the pill grows to the left...
+      #expect(state.rect.minX <= previous.rect.minX)  // the shape grows to the left...
       #expect(state.rect.minY <= previous.rect.minY)  // ...and down, towards the panel
-      #expect(state.cornerRadii.topLeft >= previous.cornerRadii.topLeft)  // 4 up to 16
+      #expect(state.cornerRadii.topLeft >= previous.cornerRadii.topLeft)  // 0 up to 16
       #expect(state.cornerRadii.topRight >= previous.cornerRadii.topRight)
-      #expect(state.cornerRadii.bottomLeft >= previous.cornerRadii.bottomLeft)  // 4 up to 27.13
+      #expect(state.cornerRadii.bottomLeft >= previous.cornerRadii.bottomLeft)  // 0 up to 27.13
       #expect(state.cornerRadii.bottomRight >= previous.cornerRadii.bottomRight)
-      #expect(state.blackOpacity <= previous.blackOpacity)
-      #expect(state.glassOpacity >= previous.glassOpacity)
-      #expect(state.cameraOpacity >= previous.cameraOpacity)
+      #expect(state.glassOpacity == 1)
       previous = state
     }
   }
 
-  @Test func aSpringOvershootKeepsTheOpacitiesAndTheRadiusInRange() throws {
+  @Test func aSpringOvershootKeepsTheOpacityAndTheRadiusInRange() throws {
     let morph = try #require(track(.morph))
     let past = morph.state(at: 1.1)
-    #expect(past.blackOpacity == 0)
     #expect(past.glassOpacity == 1)
-    #expect(past.cameraOpacity == 1)
     #expect(past.cornerRadii.topLeft >= 0 && past.cornerRadii.bottomRight >= 0)
     let before = morph.state(at: -0.1)
-    #expect(before.blackOpacity == 1)
-    #expect(before.glassOpacity == 0)
-    #expect(before.cameraOpacity == 0)
+    #expect(before.glassOpacity == 1)
+    #expect(before.cornerRadii.topLeft >= 0 && before.cornerRadii.bottomLeft >= 0)
   }
 
   @Test func theSlideStartsJustOffTheLeftEdgeOfTheScreen() throws {
@@ -296,7 +242,6 @@ struct PanelAnimatorTests {
     #expect(slide.start.rect.minY == panel.minY)
     #expect(slide.start.rect.size == panel.size)
     #expect(slide.start.cornerRadii == radii)
-    #expect(slide.start.blackOpacity == 0)
     #expect(slide.start.glassOpacity == 0)
     #expect(slide.end.rect == panel)
   }
@@ -322,27 +267,6 @@ struct PanelAnimatorTests {
   @Test func theLargestRadiusIsTheLargestOfTheFour() {
     #expect(radii.largest == 27.13)
     #expect(CornerRadii(16).largest == 16)
-  }
-
-  @Test func theCornerPathHasTheRectsBoundsAndRoundsEachCorner() {
-    let rect = CGRect(x: 0, y: 0, width: 200, height: 100)
-    let path = radii.path(in: rect)
-    #expect(path.boundingBox == rect)
-    #expect(path.contains(CGPoint(x: 100, y: 50)))
-    // The bottom-left corner is rounded by 27.13 pt, the top-left one by 16 pt: a point 5 pt in
-    // from each corner is outside the first and inside the second... at 16 pt the arc passes
-    // 4.7 pt in along the diagonal, so (5, 95) is in, and (5, 5) is out.
-    #expect(!path.contains(CGPoint(x: 5, y: 5)))
-    #expect(path.contains(CGPoint(x: 5, y: 95)))
-  }
-
-  @Test func aRadiusNeverExceedsHalfTheShorterSide() {
-    // The cutout pill: 59 x 40 with radii of 20 is a capsule, whose bounds are the rect's.
-    let rect = CGRect(x: 0, y: 0, width: 59, height: 40)
-    let capsule = CornerRadii(40).path(in: rect)  // asked for more than half: clamped to 20
-    #expect(capsule.boundingBox == rect)
-    #expect(capsule.contains(CGPoint(x: 29.5, y: 20)))
-    #expect(!capsule.contains(CGPoint(x: 1, y: 1)))
   }
 
   // MARK: The spring
@@ -414,7 +338,7 @@ struct PanelAnimatorTests {
     #expect(window.collectionBehavior == TerminalPanel.collectionBehavior)
     #expect(!window.collectionBehavior.contains(.stationary))
     #expect(!window.isOpaque)
-    #expect(!window.hasShadow)
+    #expect(window.hasShadow)  // the panel's own shadow, so that none pops at the hand-off
     #expect(!window.isVisible)
   }
 
@@ -438,14 +362,13 @@ struct PanelAnimatorTests {
     #expect(panel.shapeAnimator.shapeWindow?.isVisible == false)
   }
 
-  @Test func theShapeIsARealGlassViewOverABlackOne() {
+  @Test func theShapeIsARealGlassViewAndNothingElse() {
     _ = NSApplication.shared
     let animator = PanelAnimator()
     let window = animator.makeWindow()
     let views = window.contentView?.subviews ?? []
-    #expect(views.count == 2)
-    #expect(views.first === animator.black)
-    #expect(views.last === animator.glass)
+    #expect(views.count == 1)  // no black one under it
+    #expect(views.first === animator.glass)
     #expect(animator.glass.style == Config.glassStyle)  // an NSGlassEffectView, by its type
   }
 
@@ -456,41 +379,33 @@ struct PanelAnimatorTests {
     animator.configure(track: track, screenFrame: screen)
     #expect(animator.shapeWindow?.isVisible == false)  // configured, not shown
 
-    // At the camera: the small capsule, with nothing visible of it.
+    // At the camera: no size, at the cutout's centre, and the glass at full opacity all the same.
     animator.apply(t: 0)
-    #expect(animator.glass.frame == dot)
-    #expect(animator.black.frame == dot)
-    #expect(animator.glass.radii == CornerRadii(dot.height / 2))
-    #expect(animator.black.alphaValue == 0)
-    #expect(animator.glass.alphaValue == 0)
+    #expect(animator.glass.frame == cameraPoint)
+    #expect(animator.glass.radii == CornerRadii(0))
+    #expect(animator.glass.alphaValue == 1)
 
-    // Where the fade ends the camera opacity is 1: the alphas are the cross-dissolve's own, 0.8 of
-    // black and 0.2 of glass.
-    animator.apply(t: fadePortion)
-    #expect(abs(animator.black.alphaValue - (1 - fadePortion)) < 1e-9)
-    #expect(abs(animator.glass.alphaValue - fadePortion) < 1e-9)
-    // Halfway through it, the shape is half there: the camera opacity (0.5) is multiplied into
-    // both alphas, 0.9 of black and 0.1 of glass at this `t`, so 0.45 and 0.05. A product of
-    // floating-point values, so compared with a tolerance.
-    animator.apply(t: fadePortion / 2)
-    #expect(abs(animator.black.alphaValue - 0.5 * 0.9) < 1e-6)
-    #expect(abs(animator.glass.alphaValue - 0.5 * 0.1) < 1e-6)
+    // In between: the shape grows, and its glass stays at full opacity.
+    for t in [0.05, 0.25, 0.5, 0.75] {
+      animator.apply(t: t)
+      #expect(animator.glass.alphaValue == 1)
+      #expect(animator.glass.frame == track.state(at: CGFloat(t)).rect)
+    }
 
     animator.apply(t: 1)
     #expect(animator.glass.frame == panel)
     #expect(animator.glass.radii == radii)
-    #expect(animator.black.alphaValue == 0)
     #expect(animator.glass.alphaValue == 1)
     #expect(animator.progress == 1)
   }
 
-  @Test func theShapeWindowCoversTheScreenExactlyAndTheDotStartsAtTheCutoutsCentreInItsCoordinates()
+  @Test
+  func theShapeWindowCoversTheScreenExactlyAndTheShapeStartsAtTheCutoutsCentreInItsCoordinates()
     throws
   {
     _ = NSApplication.shared
-    // The built-in display, and one placed to the left of it, as with an external display. An
-    // odd width of 11 puts the dot on a half point (750.5), which a window frame cannot hold.
-    let oddDot = NSRect(x: 750.5, y: 969, width: 11, height: 8)
+    // The built-in display, and others placed to the left, to the right and below it, as with an
+    // external display.
     for origin in [CGPoint(x: 0, y: 0), CGPoint(x: -1512, y: 0), CGPoint(x: 1512, y: -200)] {
       let animator = PanelAnimator()
       let screenThere = NSRect(origin: origin, size: screen.size)
@@ -499,21 +414,16 @@ struct PanelAnimatorTests {
       let track = try #require(
         PanelAnimator.track(
           kind: .morph, cutout: cutoutThere, panelFrame: panelThere, panelCornerRadii: radii,
-          screenFrame: screenThere, dotSize: CGSize(width: 11, height: 8),
-          fadePortion: fadePortion))
+          screenFrame: screenThere))
       animator.configure(track: track, screenFrame: screenThere)
 
       // The helper's own frame is the screen's: a window frame, so whole points only.
       #expect(animator.shapeWindow?.frame == screenThere)
 
-      // At t = 0 the dot is at the cutout's centre, in the helper's coordinates: the dot minus
-      // the screen's origin. Its half points are kept, since it is a layer inside the window,
-      // not the window.
+      // At t = 0 the shape is at the cutout's centre, in the helper's coordinates: the point minus
+      // the screen's origin.
       animator.apply(t: 0)
-      #expect(animator.glass.frame == oddDot)
-      #expect(animator.black.frame == oddDot)
-      #expect(animator.black.frame.minX == 750.5)
-      #expect(animator.black.frame.width == 11)
+      #expect(animator.glass.frame == cameraPoint)
 
       animator.apply(t: 1)
       #expect(animator.glass.frame == panel)
@@ -525,13 +435,11 @@ struct PanelAnimatorTests {
     let animator = PanelAnimator()
     let track = try #require(track(.morph))
     animator.configure(track: track, screenFrame: screen)
-    // A spring running backwards overshoots to a negative t: the dot must stay at the camera
-    // and not swing out beside it, and nothing of it shows.
+    // A spring running backwards overshoots to a negative t: the shape must stay at the camera
+    // and not swing out beside it (a negative size would), and it stays glass.
     animator.apply(t: -0.03)
-    #expect(animator.black.frame == dot)
-    #expect(animator.glass.frame == dot)
-    #expect(animator.black.alphaValue == 0)
-    #expect(animator.glass.alphaValue == 0)
+    #expect(animator.glass.frame == cameraPoint)
+    #expect(animator.glass.alphaValue == 1)
     #expect(animator.progress == 0)
     // The other end may go a little past the panel.
     animator.apply(t: 1.02)
