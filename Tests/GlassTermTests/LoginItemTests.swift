@@ -276,11 +276,13 @@ struct LoginItemTests {
       NSError(domain: NSPOSIXErrorDomain, code: Int(ENXIO)),
     ]
     for failure in errors {
-      for unconfirmed in [LoginItemStatus.enabled, .requiresApproval] {
+      // Only `.notRegistered` confirms it: the item still listed, or not found, is a failure.
+      for unconfirmed in [LoginItemStatus.enabled, .requiresApproval, .notFound] {
         withDefaults { defaults in
           defaults.set(true, forKey: LoginItem.flagKey)
-          let service = FakeService(unconfirmed)
+          let service = FakeService(.enabled)  // listed, so it is unregistered
           service.unregisterError = failure
+          service.statusAfterFailure = unconfirmed  // what the status reads after the error
           let line = apply(false, service, defaults)
           #expect(
             line == "Couldn't remove GlassTerm from the login items (error \(failure.code)).\r\n")

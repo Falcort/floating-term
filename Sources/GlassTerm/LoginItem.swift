@@ -113,9 +113,8 @@ enum LoginItem {
           try service.register()
         } catch {
           let code = (error as NSError).code
-          if code == kSMErrorAlreadyRegistered,
-            service.status == .enabled || service.status == .requiresApproval
-          {
+          let status = service.status  // read once, after the error
+          if code == kSMErrorAlreadyRegistered, status == .enabled || status == .requiresApproval {
             continue
           }
           return "Couldn't add GlassTerm to the login items (error \(code)).\r\n"
@@ -125,7 +124,8 @@ enum LoginItem {
           try service.unregister()
         } catch {
           let code = (error as NSError).code
-          if code == kSMErrorJobNotFound, service.status == .notRegistered { continue }
+          let status = service.status  // read once, after the error
+          if code == kSMErrorJobNotFound, status == .notRegistered { continue }
           return "Couldn't remove GlassTerm from the login items (error \(code)).\r\n"
         }
       case .setFlag: defaults.set(true, forKey: flagKey)
