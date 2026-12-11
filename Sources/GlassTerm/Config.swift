@@ -47,9 +47,11 @@ enum Config {
   /// off), so it appears and disappears by its size. 0 means no animation at all.
   static let animationDuration = 0.35
 
-  /// Seconds of the slide and fade on a display with no camera cutout, and of the plain fade with
-  /// Reduce Motion on. It is also how long the terminal text takes to fade in when the morph ends
-  /// (the panel's glass, at full opacity, takes over from the shape at once). 0 means none of them.
+  /// Seconds the glass takes to slide in from the left edge on a display with no camera cutout. It
+  /// is also how long the terminal text takes to fade in once the glass is there: when the morph or
+  /// the slide ends, and at once with Reduce Motion on, which has no motion at all (the glass appears
+  /// and disappears at once, and only the text fades in). The glass itself never fades: an opacity
+  /// below 1 switches Liquid Glass off. 0 means none of them.
   static let fallbackAnimationDuration = 0.15
 
   /// Seconds an animation may run past its duration before it is finished by hand. The animation
@@ -58,7 +60,7 @@ enum Config {
   static let animationWatchdogMargin = 0.5
 
   /// `true` morphs out of the camera cutout where the display has one. `false` always uses the
-  /// fallback (slide and fade).
+  /// fallback (the slide).
   static let cameraAnimationEnabled = true
 
   /// `true` hides the panel when it stops being the window that takes the keyboard: clicking

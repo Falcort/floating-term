@@ -47,8 +47,10 @@ line instead, with an error code or the status that macOS gave.
 
 The panel opens on the display where the mouse is, left side, full height, 40 % of the width, with a
 margin of 8 points. On a display with a camera housing, a shape of Liquid Glass grows out of the
-camera into the panel, and goes back into it when you hide the panel; elsewhere the panel slides in
-from the left with a fade. With Reduce Motion on, it is a plain fade. While the panel is open it follows
+camera into the panel, and goes back into it when you hide the panel; elsewhere the glass slides in
+from the left edge. The glass is never see-through while it moves (macOS switches Liquid Glass off
+below full opacity), so only the text fades in. With Reduce Motion on, nothing moves: the glass
+appears and disappears at once, and only the text fades in. While the panel is open it follows
 the displays: when the Dock shows or hides, or a display is plugged in or out, it fits itself again
 (on the Mac's display if the one it was on is gone).
 
@@ -71,9 +73,9 @@ then run `scripts/build-app.sh`** to apply it.
 | `minFontSize` | `9` | Smallest font size that Cmd+- reaches. |
 | `maxFontSize` | `28` | Largest font size that Cmd++ reaches. |
 | `animationDuration` | `0.35` | Seconds of the camera animation; `0` means no animation. |
-| `fallbackAnimationDuration` | `0.15` | Seconds of the slide and fade, and of Reduce Motion's fade. |
+| `fallbackAnimationDuration` | `0.15` | Seconds of the slide, and of the text's fade-in after the morph, the slide and Reduce Motion's appearing. |
 | `animationWatchdogMargin` | `0.5` | Seconds an animation may overrun before it is finished by hand. |
-| `cameraAnimationEnabled` | `true` | `false` always uses the slide and fade. |
+| `cameraAnimationEnabled` | `true` | `false` always uses the slide. |
 | `hidesOnFocusLoss` | `true` | Hide the panel when another window takes the keyboard. |
 | `launchAtLogin` | `true` | Add GlassTerm to the login items at its first launch, once. |
 | `terminalPadding` | `10` | Inner margin between the glass edge and the text. |

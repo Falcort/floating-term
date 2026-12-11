@@ -90,11 +90,11 @@ struct PanelAnimatorTests {
   }
 
   @Test func noCutoutSlidesAndFades() {
-    #expect(kind(cutout: nil) == .slideFade)
+    #expect(kind(cutout: nil) == .slide)
   }
 
   @Test func theCameraSwitchOffUsesTheFallbackEvenWithACutout() {
-    #expect(kind(camera: false) == .slideFade)
+    #expect(kind(camera: false) == .slide)
   }
 
   @Test func reduceMotionFadesEvenWithACutout() {
@@ -135,7 +135,6 @@ struct PanelAnimatorTests {
     #expect(morph.start.cornerRadii == CornerRadii(0))
     #expect(morph.end.rect == panel)
     #expect(morph.end.cornerRadii == radii)
-    #expect(morph.end.glassOpacity == 1)
   }
 
   @Test func theCameraPointIsTheCutoutsCentreWhateverItsSize() {
@@ -149,15 +148,19 @@ struct PanelAnimatorTests {
     }
   }
 
-  /// An opacity below 1 switches the glass off (plan #23, measured on screen), so the morph keeps
-  /// it at 1 at every `t`, and has no black under it.
-  @Test func theMorphIsGlassAtFullOpacityAtEveryT() throws {
-    let morph = try #require(track(.morph))
-    #expect(morph.start.glassOpacity == 1)
-    #expect(morph.end.glassOpacity == 1)
-    for t in [CGFloat(0), 0.05, 0.25, 0.5, 1] { #expect(morph.state(at: t).glassOpacity == 1) }
-    for step in -10...130 {
-      #expect(morph.state(at: CGFloat(step) / 100).glassOpacity == 1)  // a spring can overshoot
+  /// An alpha below 1 on the glass or on its window switches the glass off (plan #23, measured on
+  /// screen), so the rule is that a visible glass is never strictly between 0 and 1, on its view or
+  /// on its window. The shape's glass and its window are at 1 at every `t` of every shape.
+  @Test func theGlassAndItsWindowAreAtFullOpacityAtEveryTOfEveryShape() throws {
+    _ = NSApplication.shared
+    for kind in [AnimationKind.morph, .slide] {
+      let animator = PanelAnimator()
+      animator.configure(track: try #require(track(kind)), screenFrame: screen)
+      for step in -10...130 {  // a spring can overshoot both ways
+        animator.apply(t: Double(step) / 100)
+        #expect(animator.glass.alphaValue == 1)
+        #expect(animator.shapeWindow?.alphaValue == 1)
+      }
     }
   }
 
@@ -201,7 +204,7 @@ struct PanelAnimatorTests {
   }
 
   @Test func theTrackIsExactAtItsEnds() throws {
-    for kind in [AnimationKind.morph, .slideFade, .fade] {
+    for kind in [AnimationKind.morph, .slide] {
       let track = try #require(track(kind))
       #expect(track.state(at: 0) == track.start)
       #expect(track.state(at: 1) == track.end)
@@ -221,41 +224,46 @@ struct PanelAnimatorTests {
       #expect(state.cornerRadii.topRight >= previous.cornerRadii.topRight)
       #expect(state.cornerRadii.bottomLeft >= previous.cornerRadii.bottomLeft)  // 0 up to 27.13
       #expect(state.cornerRadii.bottomRight >= previous.cornerRadii.bottomRight)
-      #expect(state.glassOpacity == 1)
       previous = state
     }
   }
 
-  @Test func aSpringOvershootKeepsTheOpacityAndTheRadiusInRange() throws {
+  @Test func aSpringOvershootKeepsTheRadiiInRange() throws {
     let morph = try #require(track(.morph))
     let past = morph.state(at: 1.1)
-    #expect(past.glassOpacity == 1)
     #expect(past.cornerRadii.topLeft >= 0 && past.cornerRadii.bottomRight >= 0)
     let before = morph.state(at: -0.1)
-    #expect(before.glassOpacity == 1)
     #expect(before.cornerRadii.topLeft >= 0 && before.cornerRadii.bottomLeft >= 0)
   }
 
   @Test func theSlideStartsJustOffTheLeftEdgeOfTheScreen() throws {
-    let slide = try #require(track(.slideFade))
+    let slide = try #require(track(.slide))
     #expect(slide.start.rect.maxX == screen.minX)
     #expect(slide.start.rect.minY == panel.minY)
     #expect(slide.start.rect.size == panel.size)
     #expect(slide.start.cornerRadii == radii)
-    #expect(slide.start.glassOpacity == 0)
     #expect(slide.end.rect == panel)
   }
 
-  @Test func theFadeStaysWhereThePanelIs() throws {
-    let fade = try #require(track(.fade))
-    #expect(fade.start.rect == panel)
-    #expect(fade.end.rect == panel)
-    #expect(fade.start.glassOpacity == 0)
-    #expect(fade.end.glassOpacity == 1)
+  @Test func theSlideMovesByPositionOnly() throws {
+    let slide = try #require(track(.slide))
+    #expect(slide.start.rect.size == slide.end.rect.size)
+    #expect(slide.start.cornerRadii == slide.end.cornerRadii)
+    #expect(slide.start.rect.minY == slide.end.rect.minY)
+    var previous = slide.state(at: 0).rect.minX
+    for step in 1...100 {
+      let x = slide.state(at: CGFloat(step) / 100).rect.minX
+      #expect(x > previous)  // in from the left, never back
+      previous = x
+    }
   }
 
-  @Test func noAnimationHasNoTrackAndAMorphNeedsACutout() {
+  @Test func reduceMotionAndNoAnimationHaveNoShape() {
+    #expect(track(.fade) == nil)  // the glass appears at once
     #expect(track(.none) == nil)
+  }
+
+  @Test func aMorphNeedsACutout() {
     #expect(
       PanelAnimator.track(
         kind: .morph, cutout: nil, panelFrame: panel, panelCornerRadii: radii, screenFrame: screen)
@@ -453,7 +461,7 @@ struct PanelAnimatorTests {
     let panelThere = NSRect(x: 1520, y: 8, width: 700, height: 1000)
     let track = try #require(
       PanelAnimator.track(
-        kind: .fade, cutout: nil, panelFrame: panelThere, panelCornerRadii: CornerRadii(16),
+        kind: .slide, cutout: nil, panelFrame: panelThere, panelCornerRadii: CornerRadii(16),
         screenFrame: offset)
     )
     animator.configure(track: track, screenFrame: offset)

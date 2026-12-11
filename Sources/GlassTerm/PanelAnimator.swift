@@ -1,13 +1,16 @@
 import AppKit
 import QuartzCore
 
-/// How the panel shows and hides.
+/// How the panel shows and hides. The glass is **never at an alpha strictly between 0 and 1**, on
+/// its view or on its window: on screen that switches the Liquid Glass off (plan #23). So no kind
+/// fades the glass: the morph and the slide move or grow it at full opacity, and only the terminal's
+/// content fades.
 enum AnimationKind: Equatable {
   /// A glass shape grows out of the camera cutout into the panel, and shrinks back into it.
   case morph
-  /// A glass shape slides in from the left edge of the screen while it fades in.
-  case slideFade
-  /// The glass shape fades in place.
+  /// A glass shape slides in from the left edge of the screen, and back out.
+  case slide
+  /// Reduce Motion: no shape and no motion. The glass appears and disappears at once.
   case fade
   /// No animation: the panel just appears.
   case none
@@ -59,15 +62,11 @@ struct CornerRadii: Equatable {
   var largest: CGFloat { max(max(topLeft, topRight), max(bottomLeft, bottomRight)) }
 }
 
-/// One frame of the shape that the animation draws.
+/// One frame of the shape that the animation draws: the glass at full opacity, at a place, with
+/// four corner radii.
 struct ShapeState: Equatable {
   var rect: NSRect
   var cornerRadii: CornerRadii
-  /// 1 is the Liquid Glass of the panel, 0 is none. **Below 1 the glass is switched off**: macOS
-  /// then draws a plain translucent veil, with the backdrop sharp (plan #23, measured on screen,
-  /// for a view alpha and for a window alpha alike). The morph keeps it at 1 all along; only the
-  /// slide and the fades, which fade the glass in, go through values below 1.
-  var glassOpacity: CGFloat
 }
 
 /// The shape between its first and its last state, for a progress `t` from 0 to 1.
@@ -78,7 +77,7 @@ struct ShapeTrack: Equatable {
   /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic and a
   /// function of `t` alone: it is the same at the same `t` going either way, and a reverse
   /// started partway has no jump. A spring can overshoot `t` a little past 1: the rectangle then
-  /// goes a little past the panel, while the opacity stays within 0...1 and the radii within 0...
+  /// goes a little past the panel, while the radii stay within 0...
   func state(at t: CGFloat) -> ShapeState {
     func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a * (1 - t) + b * t }
     return ShapeState(
@@ -90,8 +89,7 @@ struct ShapeTrack: Equatable {
         topLeft: max(0, mix(start.cornerRadii.topLeft, end.cornerRadii.topLeft)),
         topRight: max(0, mix(start.cornerRadii.topRight, end.cornerRadii.topRight)),
         bottomLeft: max(0, mix(start.cornerRadii.bottomLeft, end.cornerRadii.bottomLeft)),
-        bottomRight: max(0, mix(start.cornerRadii.bottomRight, end.cornerRadii.bottomRight))),
-      glassOpacity: min(1, max(0, mix(start.glassOpacity, end.glassOpacity))))
+        bottomRight: max(0, mix(start.cornerRadii.bottomRight, end.cornerRadii.bottomRight))))
   }
 }
 
@@ -153,7 +151,7 @@ final class PanelAnimator {
   ) -> AnimationKind {
     if reduceMotion { return fallbackDuration > 0 ? .fade : .none }
     if cutout != nil && cameraEnabled { return duration > 0 ? .morph : .none }
-    return fallbackDuration > 0 ? .slideFade : .none
+    return fallbackDuration > 0 ? .slide : .none
   }
 
   /// Where the morph starts and ends: a shape of no size at the cutout's centre. It is inside the
@@ -162,34 +160,26 @@ final class PanelAnimator {
     NSRect(x: cutout.midX, y: cutout.midY, width: 0, height: 0)
   }
 
-  /// The shape's first and last state for `kind`: `nil` for `.none`, and for a `.morph` with no
-  /// cutout. The morph starts as a shape of no size at the cutout's centre and ends as the panel's
-  /// glass, with the panel's own four radii. It appears and disappears **by size**, not by
-  /// opacity: its glass is at alpha 1 all along, since an alpha below 1 switches the glass off.
-  /// The slide starts just off the left edge of the screen, and the slide and the fade fade their
-  /// glass in (the fallbacks, 0.15 s).
+  /// The shape's first and last state for `kind`: `nil` for `.fade` and `.none` (no shape), and for
+  /// a `.morph` with no cutout. The morph starts as a shape of no size at the cutout's centre,
+  /// and ends as the panel's glass, with the panel's own four radii: it appears and disappears **by
+  /// size**, not by opacity. The slide starts just off the left edge of the screen, at the panel's
+  /// size, and moves in by position only.
   nonisolated static func track(
     kind: AnimationKind, cutout: NSRect?, panelFrame: NSRect, panelCornerRadii: CornerRadii,
     screenFrame: NSRect
   ) -> ShapeTrack? {
-    let end = ShapeState(rect: panelFrame, cornerRadii: panelCornerRadii, glassOpacity: 1)
+    let end = ShapeState(rect: panelFrame, cornerRadii: panelCornerRadii)
     switch kind {
     case .morph:
       guard let cutout else { return nil }
       return ShapeTrack(
-        start: ShapeState(
-          rect: cameraPoint(in: cutout), cornerRadii: CornerRadii(0), glassOpacity: 1),
-        end: end)
-    case .slideFade:
+        start: ShapeState(rect: cameraPoint(in: cutout), cornerRadii: CornerRadii(0)), end: end)
+    case .slide:
       var start = end
       start.rect.origin.x = screenFrame.minX - panelFrame.width
-      start.glassOpacity = 0
       return ShapeTrack(start: start, end: end)
-    case .fade:
-      var start = end
-      start.glassOpacity = 0
-      return ShapeTrack(start: start, end: end)
-    case .none:
+    case .fade, .none:
       return nil
     }
   }
@@ -298,7 +288,6 @@ final class PanelAnimator {
     let window = self.window ?? makeWindow()
     self.window = window
     window.setFrame(screenFrame, display: false)
-    resetAlpha()
   }
 
   /// Puts the shape window up on `screenFrame` at `t`, above the main menu, and draws the shape.
@@ -344,7 +333,6 @@ final class PanelAnimator {
     CATransaction.setDisableActions(true)
     glass.frame = rect
     glass.radii = state.cornerRadii
-    glass.alphaValue = state.glassOpacity
     CATransaction.commit()
     // The window's shadow follows what is drawn in it: it has to be recomputed as the shape moves.
     window?.invalidateShadow()
@@ -419,20 +407,9 @@ final class PanelAnimator {
     completion = nil
   }
 
-  /// Puts the shape window back to fully opaque, over a hand-off fade that may still be running.
-  func resetAlpha() {
-    guard let window else { return }
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0
-      window.animator().alphaValue = 1
-    }
-    window.alphaValue = 1
-  }
-
   /// Stops any play and takes the shape window away. The window is kept for the next time.
   func stop() {
     cancelClock()
     if let window { order(window, false) }
-    resetAlpha()
   }
 }

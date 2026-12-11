@@ -80,12 +80,25 @@ final class UnshownPanel: TerminalPanel {
     didSet { log?("panel:alpha=\(alphaValue)") }
   }
 
-  /// `true` pins the camera morph on any machine: a cutout at the top centre of the screen, and
-  /// Reduce Motion off.
-  var pinMorph = false
+  /// Pins the kind of animation on any machine: a cutout at the top centre of the screen for the
+  /// morph, none for the slide, and Reduce Motion on or off.
+  var pinned: AnimationKind?
   override func cutout(on screen: NSScreen) -> NSRect? {
-    guard pinMorph else { return super.cutout(on: screen) }
-    return NSRect(x: screen.frame.midX - 29.5, y: screen.frame.maxY - 40, width: 59, height: 40)
+    guard let pinned else { return super.cutout(on: screen) }
+    switch pinned {
+    case .morph:
+      return NSRect(
+        x: screen.frame.midX - 29.5, y: screen.frame.maxY - 40, width: 59, height: 40)
+    case .slide, .fade: return nil
+    case .none: return super.cutout(on: screen)
+    }
   }
-  override var reduceMotion: Bool { pinMorph ? false : super.reduceMotion }
+  override var reduceMotion: Bool {
+    guard let pinned else { return super.reduceMotion }
+    switch pinned {
+    case .fade: return true
+    case .morph, .slide: return false
+    case .none: return super.reduceMotion
+    }
+  }
 }
