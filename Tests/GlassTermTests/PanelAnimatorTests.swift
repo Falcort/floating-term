@@ -210,7 +210,9 @@ struct PanelAnimatorTests {
     let fromTheCamera = drawn(0.1)
     #expect(up == down)
     #expect(up == fromTheCamera)
-    #expect(up[0] == 0.5 * 0.9)  // half faded in, and 0.9 of the black left in the cross-dissolve
+    // Half faded in, and 0.9 of the black left in the cross-dissolve (a view's alpha is stored as
+    // a Float, so not exactly 0.45).
+    #expect(abs(up[0] - 0.5 * 0.9) < 1e-6)
   }
 
   @Test func theFadeOfTheMorphIsOffWithAPortionOfZeroAndKeptWithinTheTrack() throws {
