@@ -1,13 +1,16 @@
 import AppKit
 import QuartzCore
 
-/// How the panel shows and hides.
+/// How the panel shows and hides. The glass is **never at an alpha strictly between 0 and 1**, on
+/// its view or on its window: on screen that switches the Liquid Glass off (plan #23). So no kind
+/// fades the glass: the morph and the slide move or grow it at full opacity, and only the terminal's
+/// content fades.
 enum AnimationKind: Equatable {
-  /// A small black capsule grows out of the camera into the panel, turning into glass.
+  /// A glass shape grows out of the camera cutout into the panel, and shrinks back into it.
   case morph
-  /// A glass shape slides in from the left edge of the screen while it fades in.
-  case slideFade
-  /// The glass shape fades in place.
+  /// A glass shape slides in from the left edge of the screen, and back out.
+  case slide
+  /// Reduce Motion: no shape and no motion. The glass appears and disappears at once.
   case fade
   /// No animation: the panel just appears.
   case none
@@ -57,68 +60,26 @@ struct CornerRadii: Equatable {
 
   /// The largest of the four.
   var largest: CGFloat { max(max(topLeft, topRight), max(bottomLeft, bottomRight)) }
-
-  /// The path of a rectangle with these corners, in a layer's coordinates (origin at the bottom
-  /// left, as AppKit's layers have it). A radius never exceeds half the shorter side.
-  func path(in rect: CGRect) -> CGPath {
-    let limit = min(rect.width, rect.height) / 2
-    let tl = min(topLeft, limit)
-    let tr = min(topRight, limit)
-    let bl = min(bottomLeft, limit)
-    let br = min(bottomRight, limit)
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.minX + bl, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX - br, y: rect.minY))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
-      tangent2End: CGPoint(x: rect.maxX, y: rect.minY + br), radius: br)
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - tr))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
-      tangent2End: CGPoint(x: rect.maxX - tr, y: rect.maxY), radius: tr)
-    path.addLine(to: CGPoint(x: rect.minX + tl, y: rect.maxY))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.minX, y: rect.maxY),
-      tangent2End: CGPoint(x: rect.minX, y: rect.maxY - tl), radius: tl)
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + bl))
-    path.addArc(
-      tangent1End: CGPoint(x: rect.minX, y: rect.minY),
-      tangent2End: CGPoint(x: rect.minX + bl, y: rect.minY), radius: bl)
-    path.closeSubpath()
-    return path
-  }
 }
 
-/// One frame of the shape that the animation draws.
+/// One frame of the shape that the animation draws: the glass at full opacity, at a place, with
+/// four corner radii.
 struct ShapeState: Equatable {
   var rect: NSRect
   var cornerRadii: CornerRadii
-  /// 1 is a solid black shape, 0 is none.
-  var blackOpacity: CGFloat
-  /// 1 is the Liquid Glass of the panel, 0 is none.
-  var glassOpacity: CGFloat
-  /// How visible the whole shape is, black and glass together: 1 is fully, 0 is not at all. It is
-  /// multiplied into the two alphas above, which cross-dissolve along the track.
-  var cameraOpacity: CGFloat = 1
 }
 
 /// The shape between its first and its last state, for a progress `t` from 0 to 1.
 struct ShapeTrack: Equatable {
   let start: ShapeState
   let end: ShapeState
-  /// The fraction of the track, from `start`, over which `cameraOpacity` goes from the start's to
-  /// the end's: it is the end's from there on. 0 (or less) means over the whole track, as every
-  /// other value.
-  var fadePortion: CGFloat = 0
 
-  /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic. The
-  /// camera opacity is a function of `t` alone, `min(1, t / fadePortion)` for a fade, so it is the
-  /// same at the same `t` going either way, and a reverse started partway has no jump. A spring
-  /// can overshoot `t` a little past 1: the rectangle then goes a little past the panel, while
-  /// the opacities stay within 0...1 and the radii within 0...
+  /// Exact at `t = 0` and `t = 1`, and linear in between, so every value is monotonic and a
+  /// function of `t` alone: it is the same at the same `t` going either way, and a reverse
+  /// started partway has no jump. A spring can overshoot `t` a little past 1: the rectangle then
+  /// goes a little past the panel, while the radii stay within 0...
   func state(at t: CGFloat) -> ShapeState {
     func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a * (1 - t) + b * t }
-    let fadeT = min(1, max(0, fadePortion > 0 ? t / fadePortion : t))
     return ShapeState(
       rect: NSRect(
         x: mix(start.rect.minX, end.rect.minX), y: mix(start.rect.minY, end.rect.minY),
@@ -128,11 +89,7 @@ struct ShapeTrack: Equatable {
         topLeft: max(0, mix(start.cornerRadii.topLeft, end.cornerRadii.topLeft)),
         topRight: max(0, mix(start.cornerRadii.topRight, end.cornerRadii.topRight)),
         bottomLeft: max(0, mix(start.cornerRadii.bottomLeft, end.cornerRadii.bottomLeft)),
-        bottomRight: max(0, mix(start.cornerRadii.bottomRight, end.cornerRadii.bottomRight))),
-      blackOpacity: min(1, max(0, mix(start.blackOpacity, end.blackOpacity))),
-      glassOpacity: min(1, max(0, mix(start.glassOpacity, end.glassOpacity))),
-      cameraOpacity: min(
-        1, max(0, start.cameraOpacity + (end.cameraOpacity - start.cameraOpacity) * fadeT)))
+        bottomRight: max(0, mix(start.cornerRadii.bottomRight, end.cornerRadii.bottomRight))))
   }
 }
 
@@ -159,7 +116,7 @@ enum Spring {
 
 /// Draws the animation of the panel showing and hiding. The real panel keeps its final frame the
 /// whole time (the terminal never reflows): a separate, click-through window covering the screen
-/// draws a shape that goes between its start and the panel, and the panel fades in over it.
+/// draws a shape that goes between its start and the panel, and the panel takes over from it.
 @MainActor
 final class PanelAnimator {
   // MARK: Pure decisions
@@ -194,60 +151,119 @@ final class PanelAnimator {
   ) -> AnimationKind {
     if reduceMotion { return fallbackDuration > 0 ? .fade : .none }
     if cutout != nil && cameraEnabled { return duration > 0 ? .morph : .none }
-    return fallbackDuration > 0 ? .slideFade : .none
+    return fallbackDuration > 0 ? .slide : .none
   }
 
-  /// The small capsule at the camera: `size`, kept inside the cutout, centred on the cutout's
-  /// centre. The cutout is the whole reserved zone, larger than the camera's hole in it.
-  nonisolated static func cameraDot(in cutout: NSRect, size: CGSize) -> NSRect {
-    let width = min(max(size.width, 0), cutout.width)
-    let height = min(max(size.height, 0), cutout.height)
-    return NSRect(
-      x: cutout.midX - width / 2, y: cutout.midY - height / 2, width: width, height: height)
+  /// Where the morph starts and ends: a shape of no size at the centre of the reserved zone around
+  /// the camera. macOS reports that zone (59 x 40 pt on a MacBook Pro) around a small round hole,
+  /// and the display has pixels around the hole, so the shape is invisible at `t = 0` because it
+  /// has no size, not because of where it is. It grows from there.
+  nonisolated static func cameraPoint(in cutout: NSRect) -> NSRect {
+    NSRect(x: cutout.midX, y: cutout.midY, width: 0, height: 0)
   }
 
-  /// The shape's first and last state for `kind`: `nil` for `.none`, and for a `.morph` with no
-  /// cutout. The morph starts as a small black capsule (a radius of half its height), the
-  /// `dotSize`, at the cutout's centre, invisible: it fades in over the first `fadePortion` of
-  /// the track (not at all with 0 or less; more than 1 is taken as 1). It ends as the panel's
-  /// glass, with the panel's own four radii. The slide starts just off the left edge of the screen.
+  /// The shape's first and last state for `kind`: `nil` for `.fade` and `.none` (no shape), and for
+  /// a `.morph` with no cutout. The morph starts as a shape of no size at the cutout's centre,
+  /// and ends as the panel's glass, with the panel's own four radii: it appears and disappears **by
+  /// size**, not by opacity. The slide starts just off the left edge of the screen, at the panel's
+  /// size, and moves in by position only.
   nonisolated static func track(
     kind: AnimationKind, cutout: NSRect?, panelFrame: NSRect, panelCornerRadii: CornerRadii,
-    screenFrame: NSRect, dotSize: CGSize = Config.cameraDotSize,
-    fadePortion: CGFloat = Config.cameraFadePortion
+    screenFrame: NSRect
   ) -> ShapeTrack? {
-    let end = ShapeState(
-      rect: panelFrame, cornerRadii: panelCornerRadii, blackOpacity: 0, glassOpacity: 1)
+    let end = ShapeState(rect: panelFrame, cornerRadii: panelCornerRadii)
     switch kind {
     case .morph:
       guard let cutout else { return nil }
-      let dot = cameraDot(in: cutout, size: dotSize)
-      let portion = min(max(fadePortion, 0), 1)
       return ShapeTrack(
-        start: ShapeState(
-          rect: dot, cornerRadii: CornerRadii(dot.height / 2), blackOpacity: 1, glassOpacity: 0,
-          cameraOpacity: portion > 0 ? 0 : 1),
-        end: end, fadePortion: portion)
-    case .slideFade:
+        start: ShapeState(rect: cameraPoint(in: cutout), cornerRadii: CornerRadii(0)), end: end)
+    case .slide:
       var start = end
       start.rect.origin.x = screenFrame.minX - panelFrame.width
-      start.glassOpacity = 0
       return ShapeTrack(start: start, end: end)
-    case .fade:
-      var start = end
-      start.glassOpacity = 0
-      return ShapeTrack(start: start, end: end)
-    case .none:
+    case .fade, .none:
       return nil
     }
   }
 
-  // MARK: The helper window
+  // MARK: The helper windows
 
-  /// A window that never takes the keyboard, a click or a place in the window cycle.
+  /// Which shape window. The **opening** one may be key while it plays, so that its glass matches
+  /// the key panel's (a key window's glass is drawn lighter, with a wider shadow: plan #23). It
+  /// never takes a click, never activates the app, and forwards every key event to the terminal.
+  /// The **closing** one is never key, so that hiding gives the keyboard back at once.
+  enum Role: Equatable {
+    case opening, closing
+  }
+
+  /// A window that never takes a click or a place in the window cycle, and the keyboard only if it
+  /// is the opening one, which forwards every key event to where it belongs.
   final class ShapeWindow: NSPanel {
-    override var canBecomeKey: Bool { false }
+    let role: Role
+
+    /// The glass shape of the animation, in its own window.
+    let glass: ShapeGlass = {
+      let view = ShapeGlass(frame: .zero)
+      view.style = Config.glassStyle
+      view.tintColor = Config.glassTint
+      return view
+    }()
+
+    /// Where the key events of the opening shape go, through one point: the panel's own `sendEvent`
+    /// (so that text input, Escape and the shortcuts behave as for the panel), and its
+    /// `performKeyEquivalent` for the key equivalents.
+    var forwardKey: ((NSEvent) -> Void)?
+    var forwardKeyEquivalent: ((NSEvent) -> Bool)?
+    /// The opening shape stopped being key because another window took the keyboard.
+    var onResignKey: (() -> Void)?
+
+    init(role: Role) {
+      self.role = role
+      super.init(
+        contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+        defer: false)
+      isOpaque = false
+      backgroundColor = .clear
+      // The panel has a shadow, so the shape has the same one: otherwise it would pop in at the
+      // hand-off on a show and out on a hide. It follows the glass drawn in the window.
+      hasShadow = true
+      // No system animation when the window is ordered in or out. By default macOS fades a window
+      // out over about 0.2 s, at a window alpha below 1, which on screen switches its glass off
+      // (plan #23): at the hand-off that is a blink over the panel's glass, and a hide that comes
+      // within the fade finds the shape window still fading.
+      animationBehavior = .none
+      ignoresMouseEvents = true
+      hidesOnDeactivate = false
+      isReleasedWhenClosed = false
+      // `.statusBar` is above the main menu: the shape starts in the menu bar, at the camera.
+      level = .statusBar
+      // Exactly the panel's, which Step 4 proved over full-screen apps and on every Space.
+      collectionBehavior = TerminalPanel.collectionBehavior
+      let content = NSView(frame: .zero)
+      content.addSubview(glass)
+      contentView = content
+    }
+
+    override var canBecomeKey: Bool { role == .opening }
     override var canBecomeMain: Bool { false }
+
+    // The opening shape is key while it plays: every key event goes to the panel, in the order it
+    // arrives, none lost or doubled, since the panel takes the keyboard at the hand-off.
+    override func sendEvent(_ event: NSEvent) {
+      switch event.type {
+      case .keyDown, .keyUp, .flagsChanged: forwardKey?(event)
+      default: super.sendEvent(event)
+      }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      forwardKeyEquivalent?(event) ?? false
+    }
+
+    override func resignKey() {
+      super.resignKey()
+      onResignKey?()
+    }
   }
 
   /// The glass shape of the animation: a real `NSGlassEffectView`, like the panel's background,
@@ -272,22 +288,8 @@ final class PanelAnimator {
     }
   }
 
-  let glass: ShapeGlass = {
-    let view = ShapeGlass(frame: .zero)
-    view.style = Config.glassStyle
-    view.tintColor = Config.glassTint
-    return view
-  }()
-
-  /// The black shape, under the glass: a layer with a path mask, since a layer's own corner
-  /// radius is the same on every corner.
-  let black: NSView = {
-    let view = NSView(frame: .zero)
-    view.wantsLayer = true
-    view.layer?.backgroundColor = NSColor.black.cgColor
-    view.layer?.mask = CAShapeLayer()
-    return view
-  }()
+  /// The glass of the window that draws now (see `role`).
+  var glass: ShapeGlass { window(role).glass }
 
   /// Runs `action` after `delay` seconds. The watchdog's clock: a test passes its own.
   typealias Scheduler =
@@ -302,6 +304,11 @@ final class PanelAnimator {
 
   private let order: Ordering
 
+  /// Makes a window key, with no activation of the app. A test passes its own.
+  typealias Keying = @MainActor (_ window: NSWindow) -> Void
+
+  private let makeKey: Keying
+
   init(
     schedule: @escaping Scheduler = { delay, action in
       Task { @MainActor in
@@ -311,10 +318,12 @@ final class PanelAnimator {
     },
     order: @escaping Ordering = { window, front in
       if front { window.orderFrontRegardless() } else { window.orderOut(nil) }
-    }
+    },
+    makeKey: @escaping Keying = { $0.makeKey() }
   ) {
     self.schedule = schedule
     self.order = order
+    self.makeKey = makeKey
   }
 
   /// Runs `action` after `delay` seconds on the animator's clock, for what must settle with it.
@@ -325,17 +334,24 @@ final class PanelAnimator {
   /// Counts the plays, so that the watchdog of an older one does nothing.
   private var playToken = 0
 
-  private var window: ShapeWindow?
+  private var windows: [Role: ShapeWindow] = [:]
+  private var up: Set<Role> = []
   private var screenFrame = NSRect.zero
   private var track: ShapeTrack?
   private var link: CADisplayLink?
+
+  /// The shape window that draws now, and that a play drives.
+  private(set) var role: Role = .opening
 
   /// Where the shape is on its track, from 0 (the start) to 1 (the panel). A spring can pass 1 a
   /// little while it plays; this is the value it settles at.
   private(set) var progress: Double = 0
 
-  /// The window that draws the shape, for tests: `nil` while it is not up.
-  var shapeWindow: NSWindow? { window }
+  /// The window that draws the shape now, for tests: `nil` while it is not built.
+  var shapeWindow: NSWindow? { windows[role] }
+
+  /// The opening shape window, where the panel installs the forwarding of the key events.
+  var openingWindow: ShapeWindow { window(.opening) }
 
   // The first frame of a play, its range and its clock.
   private var from = 0.0
@@ -344,49 +360,46 @@ final class PanelAnimator {
   private var duration = 0.0
   private var completion: (@MainActor () -> Void)?
 
-  /// Builds the shape window ahead, hidden, so that the first show does not create it.
-  func warmUp() {
-    if window == nil { window = makeWindow() }
+  /// The shape window of `role`, built when it is first needed.
+  private func window(_ role: Role) -> ShapeWindow {
+    if let window = windows[role] { return window }
+    let window = makeWindow(role: role)
+    windows[role] = window
+    return window
   }
 
-  /// Prepares the shape window for `screenFrame` and `track` without showing it.
-  func configure(track: ShapeTrack, screenFrame: NSRect) {
+  /// Builds both shape windows ahead, hidden, so that the first show does not create them.
+  func warmUp() {
+    _ = window(.opening)
+    _ = window(.closing)
+  }
+
+  /// Prepares the shape window of `role` for `screenFrame` and `track` without showing it.
+  func configure(track: ShapeTrack, screenFrame: NSRect, role: Role = .opening) {
     self.track = track
     self.screenFrame = screenFrame
-    let window = self.window ?? makeWindow()
-    self.window = window
-    window.setFrame(screenFrame, display: false)
-    resetAlpha()
+    self.role = role
+    window(role).setFrame(screenFrame, display: false)
   }
 
-  /// Puts the shape window up on `screenFrame` at `t`, above the main menu, and draws the shape.
-  /// The window is click-through, never key, on every Space and over full-screen apps, like the
+  /// Puts the shape window of `role` up on `screenFrame` at `t`, above the main menu, and draws
+  /// the shape. The window is click-through, on every Space and over full-screen apps, like the
   /// panel. It does not activate the app.
-  func present(track: ShapeTrack, screenFrame: NSRect, at t: Double) {
-    configure(track: track, screenFrame: screenFrame)
-    if let window { order(window, true) }
+  func present(track: ShapeTrack, screenFrame: NSRect, at t: Double, role: Role = .opening) {
+    configure(track: track, screenFrame: screenFrame, role: role)
+    order(window(role), true)
+    up.insert(role)
     apply(t: t)
   }
 
-  func makeWindow() -> ShapeWindow {
-    let window = ShapeWindow(
-      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
-      defer: false)
-    window.isOpaque = false
-    window.backgroundColor = .clear
-    window.hasShadow = false
-    window.ignoresMouseEvents = true
-    window.hidesOnDeactivate = false
-    window.isReleasedWhenClosed = false
-    // `.statusBar` is above the main menu: the shape starts in the menu bar, at the camera.
-    window.level = .statusBar
-    // Exactly the panel's, which Step 4 proved over full-screen apps and on every Space.
-    window.collectionBehavior = TerminalPanel.collectionBehavior
-    let content = NSView(frame: .zero)
-    content.addSubview(black)
-    content.addSubview(glass)
-    window.contentView = content
-    return window
+  func makeWindow(role: Role = .closing) -> ShapeWindow {
+    ShapeWindow(role: role)
+  }
+
+  /// The opening shape takes the keyboard, with no activation of the app: the panel is not key
+  /// while the shape plays.
+  func makeOpeningKey() {
+    makeKey(window(.opening))
   }
 
   /// Draws the shape at `t`. A spring can pass 1 a little, and the shape then goes slightly past
@@ -399,14 +412,11 @@ final class PanelAnimator {
     let rect = state.rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    black.frame = rect
-    (black.layer?.mask as? CAShapeLayer)?.path = state.cornerRadii.path(
-      in: CGRect(origin: .zero, size: rect.size))
-    black.alphaValue = state.blackOpacity * state.cameraOpacity
     glass.frame = rect
     glass.radii = state.cornerRadii
-    glass.alphaValue = state.glassOpacity * state.cameraOpacity
     CATransaction.commit()
+    // The window's shadow follows what is drawn in it: it has to be recomputed as the shape moves.
+    windows[role]?.invalidateShadow()
   }
 
   /// Plays the shape from where it is (`from`) to `to`, with a spring that takes `duration`
@@ -414,10 +424,10 @@ final class PanelAnimator {
   /// A new play replaces the one running: its completion is never called.
   func play(
     track: ShapeTrack, screenFrame: NSRect, from: Double, to: Double, duration: Double,
-    handOff: Double = 0, completion: @escaping @MainActor () -> Void
+    handOff: Double = 0, role: Role = .opening, completion: @escaping @MainActor () -> Void
   ) {
     cancelClock()
-    present(track: track, screenFrame: screenFrame, at: from)
+    present(track: track, screenFrame: screenFrame, at: from, role: role)
     begin(from: from, to: to, duration: duration, handOff: handOff, completion: completion)
   }
 
@@ -436,7 +446,7 @@ final class PanelAnimator {
     self.duration = max(duration * abs(to - from), 0.001)
     self.completion = completion
     startTime = nil  // the first callback of the display link sets it
-    if let content = window?.contentView {
+    if let content = windows[role]?.contentView {
       let link = content.displayLink(target: self, selector: #selector(step(_:)))
       link.add(to: .main, forMode: .common)
       self.link = link
@@ -478,20 +488,18 @@ final class PanelAnimator {
     completion = nil
   }
 
-  /// Puts the shape window back to fully opaque, over a hand-off fade that may still be running.
-  func resetAlpha() {
-    guard let window else { return }
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0
-      window.animator().alphaValue = 1
-    }
-    window.alphaValue = 1
+  /// Takes the shape window of `role` away if it is up, without touching the play: a hide puts
+  /// the closing shape up first and then takes the opening one away.
+  func takeAway(_ role: Role) {
+    guard up.contains(role), let window = windows[role] else { return }
+    order(window, false)
+    up.remove(role)
   }
 
-  /// Stops any play and takes the shape window away. The window is kept for the next time.
+  /// Stops any play and takes the shape windows away. The windows are kept for the next time.
   func stop() {
     cancelClock()
-    if let window { order(window, false) }
-    resetAlpha()
+    takeAway(.opening)
+    takeAway(.closing)
   }
 }
