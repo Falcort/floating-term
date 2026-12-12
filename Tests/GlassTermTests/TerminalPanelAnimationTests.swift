@@ -40,7 +40,8 @@ extension TerminalHostTests {
     rig.panel.toggle()  // shows
     #expect(rig.panel.phase == .opening)
     #expect(rig.panel.alphaValue == 0)  // the shape is meant to play
-    #expect(rig.panel.orders.contains("key"))  // keystrokes reach the terminal from the first frame
+    // The panel is not key while the shape plays: the opening shape holds the keyboard.
+    #expect(!rig.panel.orders.contains("key"))
     #expect(rig.shapeOrders.values == [true])
     #expect(rig.clock.pending.count == 1)  // the watchdog
     // The play's length, the hand-off after it, and the margin.
@@ -55,6 +56,7 @@ extension TerminalHostTests {
     rig.clock.fire(1)  // the hand-off's end
     #expect(rig.panel.phase == .open)  // settled
     #expect(rig.panel.alphaValue == 1)  // not stuck invisible
+    #expect(rig.panel.orders.contains("key"))  // and key, as the hand-off makes it
     #expect(rig.shapeOrders.values == [true, false])  // the shape window is gone
     finish(rig)
   }

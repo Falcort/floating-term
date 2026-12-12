@@ -68,9 +68,25 @@ final class UnshownPanel: TerminalPanel {
     orders.append("front")
     log?("panel:front")
   }
+  /// Runs inside `makeKey()`, where AppKit makes the previous key window resign (the opening
+  /// shape, at the hand-off).
+  var onMakeKey: (() -> Void)?
   override func makeKey() {
     orders.append("key")
     log?("panel:key")
+    onMakeKey?()
+  }
+
+  /// The key events that reach the panel, through `sendEvent` (where the opening shape forwards
+  /// them) and `performKeyEquivalent`, in order.
+  var sentEvents: [NSEvent] = []
+  var keyEquivalents: [NSEvent] = []
+  override func sendEvent(_ event: NSEvent) {
+    sentEvents.append(event)
+  }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    keyEquivalents.append(event)
+    return true
   }
   override func orderOut(_ sender: Any?) {
     orders.append("out")

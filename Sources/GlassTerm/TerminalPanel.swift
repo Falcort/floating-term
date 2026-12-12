@@ -31,6 +31,10 @@ class TerminalPanel: NSPanel {
   /// so that tests set it.
   let hidesOnFocusLoss: Bool
 
+  /// `true` while the panel takes the keyboard from the opening shape (the hand-off): the opening
+  /// shape then resigns key, which is not a loss of focus and never hides the panel.
+  private var isHandingOver = false
+
   /// The display the panel was last placed on, to keep it there when the screens change.
   private var currentDisplayID: CGDirectDisplayID?
 
@@ -76,6 +80,13 @@ class TerminalPanel: NSPanel {
     // A shell that exited and was replaced hides the panel; the next show brings a fresh prompt.
     terminalHost.onShellRestarted = { [weak self] in self?.hide() }
     shapeAnimator.warmUp()
+    // The opening shape holds the keyboard while it plays, and forwards every key event here.
+    let opening = shapeAnimator.openingWindow
+    opening.forwardKey = { [weak self] event in self?.sendEvent(event) }
+    opening.forwardKeyEquivalent = { [weak self] event in
+      self?.performKeyEquivalent(with: event) ?? false
+    }
+    opening.onResignKey = { [weak self] in self?.openingShapeResignedKey() }
     // A click inside the panel then gives the keyboard to the terminal.
     initialFirstResponder = terminalHost.view
     makeFirstResponder(terminalHost.view)
@@ -92,6 +103,13 @@ class TerminalPanel: NSPanel {
   override func resignKey() {
     super.resignKey()
     if hidesOnFocusLoss, !isBeingPlaced, phase == .opening || phase == .open { hide() }
+  }
+
+  /// The opening shape stopped being key during the play because another window took the keyboard:
+  /// the panel hides, as it does when it loses the keyboard itself. The hand-off's own resign never
+  /// does (`isHandingOver`).
+  func openingShapeResignedKey() {
+    if hidesOnFocusLoss, !isHandingOver, phase == .opening { hide() }
   }
 
   /// Escape must reach the terminal (vim), never close the panel.
@@ -270,14 +288,17 @@ class TerminalPanel: NSPanel {
     // The panel's window goes to alpha 1 when the shape hands over to it, so that its glass stays
     // glass; only the terminal's content fades in, from invisible.
     terminalHost.view.alphaValue = 0
+    // The panel is up at alpha 0 and not key: the opening shape takes the keyboard, so that its
+    // glass is drawn as the key panel's will be, and the panel takes it at the hand-off.
     orderFrontRegardless()
-    makeKey()
     makeFirstResponder(terminalHost.view)
     shapeAnimator.play(
       track: shape.track, screenFrame: screen.frame,
       from: wasClosing ? shapeAnimator.progress : 0, to: 1, duration: shape.duration,
-      handOff: Config.fallbackAnimationDuration
+      handOff: Config.fallbackAnimationDuration, role: .opening
     ) { [weak self] in self?.finishShow(token) }
+    shapeAnimator.takeAway(.closing)
+    shapeAnimator.makeOpeningKey()
   }
 
   /// The terminal's content fades in over `Config.fallbackAnimationDuration`, the glass behind it
@@ -334,17 +355,18 @@ class TerminalPanel: NSPanel {
     return CornerRadii(Config.cornerRadiusOverride ?? Config.fallbackCornerRadius)
   }
 
-  /// The shape arrived: the real panel takes over. Its window goes to alpha 1 and the shape window
-  /// is taken away in the same turn, so no frame shows both at full strength and none shows
-  /// neither, and only the terminal's content fades in. The shape window has no system animation
+  /// The shape arrived: the real panel takes over, in one turn. Its window goes to alpha 1, it
+  /// becomes key with the terminal as first responder (the opening shape resigns key: not a loss of
+  /// focus), then the opening shape window is taken away, so no frame shows both at full strength
+  /// and none shows neither, and only the terminal's content fades in. The shape ended exactly on
+  /// the panel's frame and radii, and both are glass at alpha 1 and key: a window alpha below 1
+  /// would have switched the glass off, and a not-key shape would have been drawn lighter or darker
+  /// than the key panel (plan #23). The shape window has no system animation
   /// (`animationBehavior = .none`): by default macOS would fade it out over about 0.2 s, over the
-  /// panel's glass and at a window alpha below 1, which is a blink. The shape ended exactly on the panel's frame
-  /// and radii, and both are glass at alpha 1: a window alpha below 1 would have switched the
-  /// panel's glass off (plan #23), which is what the old cross-dissolve of the two window alphas did.
+  /// panel's glass and at a window alpha below 1, which is a blink.
   private func finishShow(_ token: Int) {
     guard token == generation else { return }
-    alphaValue = 1
-    shapeAnimator.stop()
+    takeTheKeyboard()
     fadeContentIn()
     // The state does not wait for AppKit's animation: it settles on the animator's own clock.
     shapeAnimator.after(Config.fallbackAnimationDuration) { [weak self] in
@@ -352,6 +374,17 @@ class TerminalPanel: NSPanel {
       self.terminalHost.view.alphaValue = 1
       self.phase = self.phase.afterAnimation
     }
+  }
+
+  /// The hand-off, as far as the windows go: the panel at alpha 1, key, with the terminal as first
+  /// responder, then the opening shape away.
+  private func takeTheKeyboard() {
+    isHandingOver = true
+    defer { isHandingOver = false }
+    alphaValue = 1
+    makeKey()
+    makeFirstResponder(terminalHost.view)
+    shapeAnimator.stop()
   }
 
   /// Hides the panel. It goes at once, so that the keyboard is back in the previous app right
@@ -370,14 +403,18 @@ class TerminalPanel: NSPanel {
       phase = .hidden
       return
     }
+    // The closing shape goes up first, and it is never key: then the opening shape, if the opening
+    // is not over, and the panel go, in the same turn, so that the keyboard is back in the previous
+    // app at once.
     shapeAnimator.play(
       track: shown.track, screenFrame: shown.screenFrame, from: shapeAnimator.progress, to: 0,
-      duration: shown.duration
+      duration: shown.duration, role: .closing
     ) { [weak self] in
       guard let self, token == self.generation else { return }
       self.shapeAnimator.stop()
       self.phase = self.phase.afterAnimation
     }
+    shapeAnimator.takeAway(.opening)
     orderOut(nil)
     terminalHost.view.alphaValue = 1
   }
@@ -406,8 +443,7 @@ class TerminalPanel: NSPanel {
   private func finishOpeningNow() {
     generation += 1
     shapeAnimator.finish()
-    shapeAnimator.stop()
-    alphaValue = 1
+    takeTheKeyboard()
     terminalHost.view.alphaValue = 1
     phase = .open
   }

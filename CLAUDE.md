@@ -50,6 +50,7 @@ These are the checks that "every project check" refers to in the issue and PR te
 
 - Never a Dock icon, a Cmd+Tab entry or a menu-bar icon. No `NSStatusItem`, even "to help".
 - A borderless `NSPanel` overrides `canBecomeKey` to return `true`, otherwise it never receives the keyboard.
+- **Who holds the keyboard while the panel opens**: the opening shape window may be key while it plays, so that its glass matches the key panel's (a key window's glass is drawn lighter, with a wider shadow). It never takes a click, never activates the app, and forwards every key event to the terminal, through the panel's `sendEvent` and `performKeyEquivalent`. The panel takes the keyboard from it at the hand-off. The closing shape window is never key, so that hiding gives the keyboard back at once.
 - An `LSUIElement` app has no main menu by default, so Cmd+C / Cmd+V do not work unless a main menu is created or the shortcuts are handled another way.
 - SwiftTerm: shell events go through `processDelegate`. `terminalDelegate` may be replaced **only** by the clipboard guard, which forwards every `TerminalViewDelegate` requirement to the `LocalProcessTerminalView` except OSC 52 clipboard reads (denied). Re-check the protocol and the guard at every SwiftTerm version bump: a new requirement with a default implementation would otherwise skip the view's own one.
 - The app is **not** sandboxed: the shell must reach the whole file system.

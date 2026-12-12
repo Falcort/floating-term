@@ -336,8 +336,14 @@ struct PanelAnimatorTests {
     _ = NSApplication.shared
     let window = PanelAnimator().makeWindow()
     #expect(window.ignoresMouseEvents)
-    #expect(!window.canBecomeKey)
+    #expect(!window.canBecomeKey)  // the closing shape: never key
     #expect(!window.canBecomeMain)
+    let opening = PanelAnimator().makeWindow(role: .opening)
+    #expect(opening.canBecomeKey)  // the opening shape may be key while it plays
+    #expect(!opening.canBecomeMain)
+    #expect(opening.ignoresMouseEvents)  // and never takes a click
+    #expect(opening.styleMask.contains(.nonactivatingPanel))  // nor activates the app
+    #expect(opening.animationBehavior == NSWindow.AnimationBehavior.none)
     #expect(window.styleMask.contains(.borderless))
     #expect(window.styleMask.contains(.nonactivatingPanel))
     #expect(window.level.rawValue > NSWindow.Level.mainMenu.rawValue)
@@ -387,11 +393,13 @@ struct PanelAnimatorTests {
   @Test func theShapeIsARealGlassViewAndNothingElse() {
     _ = NSApplication.shared
     let animator = PanelAnimator()
-    let window = animator.makeWindow()
-    let views = window.contentView?.subviews ?? []
-    #expect(views.count == 1)  // no black one under it
-    #expect(views.first === animator.glass)
-    #expect(animator.glass.style == Config.glassStyle)  // an NSGlassEffectView, by its type
+    for role in [PanelAnimator.Role.opening, .closing] {
+      let window = animator.makeWindow(role: role)
+      let views = window.contentView?.subviews ?? []
+      #expect(views.count == 1)  // no black one under it
+      #expect(views.first === window.glass)
+      #expect(window.glass.style == Config.glassStyle)  // an NSGlassEffectView, by its type
+    }
   }
 
   @Test func drawingTheShapeFollowsTheTrackInTheScreensCoordinates() throws {
